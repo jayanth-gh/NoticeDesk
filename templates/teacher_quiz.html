@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8fafc">
+  <title>TestCraft · Quiz studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config={theme:{extend:{fontFamily:{sans:['Inter','ui-sans-serif','system-ui']}}}}</script>
+</head>
+<body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+      <a href="/" class="flex items-center gap-3"><span class="grid h-9 w-9 place-items-center rounded-xl bg-indigo-600 font-extrabold text-white">T</span><span class="text-lg font-extrabold tracking-tight">TestCraft</span></a>
+      <span class="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800"><span class="h-2 w-2 rounded-full bg-emerald-500"></span>Zero AI Inside · MCP-Powered</span>
+    </div>
+  </header>
+  <main class="mx-auto max-w-6xl px-4 py-7 sm:px-6 lg:px-8">
+    <nav class="mb-5 text-sm"><a class="font-semibold text-indigo-600 hover:text-indigo-800" href="/">← All quizzes</a><span class="px-2 text-slate-300">/</span><span class="text-slate-500">Quiz editor</span></nav>
+    <div id="page-state" role="status" class="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Loading quiz…</div>
+    <section id="editor" class="hidden">
+      <div class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div><p class="text-sm font-semibold text-indigo-600">QUIZ STUDIO</p><h1 id="page-title" class="mt-1 text-3xl font-extrabold tracking-tight">Edit your quiz</h1><p class="mt-2 text-slate-500">Build your assessment and follow results as students complete it.</p></div>
+        <button id="publish-toggle" type="button" class="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700">Publish quiz</button>
+      </div>
+
+      <section class="mb-6 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:p-5">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div class="min-w-0 flex-1"><p class="text-xs font-bold uppercase tracking-wide text-indigo-700">Student share link</p><p id="student-url" class="mt-1 break-all font-mono text-sm text-slate-700"></p></div>
+          <div class="flex gap-2"><button id="copy-student-link" type="button" class="rounded-lg bg-white px-3.5 py-2.5 text-sm font-bold text-indigo-700 shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-50">Copy Student Link</button><a id="open-student-link" target="_blank" rel="noopener noreferrer" class="rounded-lg px-3.5 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100">Preview ↗</a></div>
+        </div>
+      </section>
+      <p id="notice" role="status" class="mb-4 text-sm font-medium text-emerald-700"></p>
+
+      <section class="mb-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div class="mb-5"><h2 class="text-lg font-bold">Quiz details</h2><p class="mt-1 text-sm text-slate-500">Give your assessment a clear title and time limit.</p></div>
+        <form id="quiz-form" class="grid gap-4 sm:grid-cols-2">
+          <label class="block text-sm font-semibold text-slate-700 sm:col-span-2">Title
+            <input name="title" required maxlength="200" class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100">
+          </label>
+          <label class="block text-sm font-semibold text-slate-700">Subject
+            <input name="subject" required maxlength="100" class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100">
+          </label>
+          <label class="block text-sm font-semibold text-slate-700">Duration (minutes)
+            <input name="duration_minutes" type="number" min="1" max="1440" required class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100">
+          </label>
+          <label class="block text-sm font-semibold text-slate-700 sm:col-span-2">Description
+            <textarea name="description" rows="3" maxlength="20000" class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"></textarea>
+          </label>
+          <div class="sm:col-span-2"><button id="save-quiz" class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">Save Changes</button></div>
+        </form>
+      </section>
+
+      <section class="mb-8">
+        <div class="mb-4 flex flex-wrap items-end justify-between gap-3"><div><p class="text-sm font-semibold text-indigo-600">BUILD YOUR TEST</p><h2 class="mt-1 text-2xl font-extrabold tracking-tight">Questions <span id="question-count" class="text-slate-400"></span></h2></div></div>
+        <div id="questions" class="space-y-4"></div>
+        <form id="question-form" class="mt-5 rounded-2xl border border-dashed border-indigo-300 bg-white p-5 sm:p-6">
+          <h3 class="text-base font-bold">＋ Add a question</h3><p class="mt-1 text-sm text-slate-500">Four options, one correct answer. You can edit it anytime.</p>
+          <label class="mt-4 block text-sm font-semibold text-slate-700">Question
+            <textarea name="prompt" required maxlength="5000" rows="2" placeholder="Write your question…" class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"></textarea>
+          </label>
+          <div class="mt-3 grid gap-3 sm:grid-cols-2">
+            <label class="text-sm font-semibold text-slate-700">Option A<input name="option" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label>
+            <label class="text-sm font-semibold text-slate-700">Option B<input name="option" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label>
+            <label class="text-sm font-semibold text-slate-700">Option C<input name="option" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label>
+            <label class="text-sm font-semibold text-slate-700">Option D<input name="option" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label>
+          </div>
+          <div class="mt-3 grid gap-3 sm:grid-cols-[1fr_9rem]">
+            <label class="text-sm font-semibold text-slate-700">Explanation <span class="font-normal text-slate-400">(shown after submission)</span><textarea name="explanation" rows="2" maxlength="10000" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></textarea></label>
+            <div class="grid grid-cols-2 gap-3 sm:block"><label class="block text-sm font-semibold text-slate-700">Correct option<select name="correct_index" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></label><label class="mt-3 block text-sm font-semibold text-slate-700">Marks<input name="marks" type="number" min="1" value="1" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label></div>
+          </div>
+          <p id="add-error" role="alert" class="mt-3 text-sm text-rose-600"></p>
+          <button id="add-question" class="mt-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">Add Question</button>
+        </form>
+      </section>
+
+      <section class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 p-5 sm:px-6"><p class="text-sm font-semibold text-indigo-600">LIVE PERFORMANCE</p><h2 class="mt-1 text-2xl font-extrabold tracking-tight">Results &amp; leaderboard</h2><p class="mt-1 text-sm text-slate-500">Scores rank by highest marks, then fastest completion time.</p></div>
+        <div class="grid gap-4 border-b border-slate-100 p-5 sm:grid-cols-3 sm:px-6">
+          <div class="rounded-xl bg-slate-50 p-4"><p class="text-sm font-medium text-slate-500">Attempts</p><p id="result-attempts" class="mt-1 text-2xl font-extrabold">0</p></div>
+          <div class="rounded-xl bg-slate-50 p-4"><p class="text-sm font-medium text-slate-500">Average score</p><p id="average-score" class="mt-1 text-2xl font-extrabold">—</p></div>
+          <div class="rounded-xl bg-slate-50 p-4"><p class="text-sm font-medium text-slate-500">Top score</p><p id="top-score" class="mt-1 text-2xl font-extrabold">—</p></div>
+        </div>
+        <div class="grid gap-8 p-5 sm:p-6 lg:grid-cols-2">
+          <div><h3 class="mb-3 font-bold">Leaderboard</h3><div id="leaderboard" class="overflow-x-auto"></div></div>
+          <div><h3 class="mb-3 font-bold">Question accuracy</h3><div id="accuracy" class="space-y-4"></div></div>
+        </div>
+        <p id="results-state" role="status" class="px-5 pb-5 text-sm text-rose-600 sm:px-6"></p>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    const quizId = {{ quiz_id|tojson }};
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    const editor = document.querySelector('#editor');
+    const pageState = document.querySelector('#page-state');
+    let quizData;
+
+    async function api(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let detail = `Request failed (${response.status})`;
+        try { const body = await response.json(); detail = typeof body.detail === 'string' ? body.detail : detail; } catch {}
+        throw new Error(detail);
+      }
+      return response.status === 204 ? null : response.json();
+    }
+    function announce(message, isError=false) {
+      const el = document.querySelector('#notice');
+      el.textContent = message;
+      el.className = `mb-4 text-sm font-medium ${isError?'text-rose-600':'text-emerald-700'}`;
+      if (message && !isError) setTimeout(() => { if (el.textContent === message) el.textContent = ''; }, 2500);
+    }
+    async function copyStudentLink() {
+      const url = new URL(`/t/${encodeURIComponent(quizData.slug)}`, location.origin).href;
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(url);
+      else {
+        const input = document.createElement('textarea'); input.value = url; input.style.position='fixed'; input.style.opacity='0';
+        document.body.append(input); input.select(); const copied=document.execCommand('copy'); input.remove();
+        if (!copied) throw new Error('Clipboard access is unavailable.');
+      }
+    }
+
+    function renderQuestion(question) {
+      return `<article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <form class="question-form" data-id="${question.id}">
+          <div class="mb-4 flex items-center justify-between gap-3"><span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">QUESTION ${question.order_index+1}</span><button type="button" data-delete-question="${question.id}" class="rounded-lg px-3 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50">Delete Question</button></div>
+          <label class="block text-sm font-semibold text-slate-700">Prompt<textarea name="prompt" required maxlength="5000" rows="2" class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal">${escapeHtml(question.prompt)}</textarea></label>
+          <div class="mt-3 grid gap-3 sm:grid-cols-2">${question.options.map((option,index)=>`<label class="text-sm font-semibold text-slate-600">Option ${String.fromCharCode(65+index)}<input name="option" required value="${escapeHtml(option)}" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal text-slate-800"></label>`).join('')}</div>
+          <div class="mt-3 grid gap-3 sm:grid-cols-[1fr_9rem]">
+            <label class="text-sm font-semibold text-slate-700">Explanation <span class="font-normal text-slate-400">(shown after test)</span><textarea name="explanation" maxlength="10000" rows="2" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal">${escapeHtml(question.explanation||'')}</textarea></label>
+            <div class="grid grid-cols-2 gap-3 sm:block"><label class="block text-sm font-semibold text-slate-700">Correct<select name="correct_index" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">${[0,1,2,3].map(index=>`<option value="${index}" ${question.correct_index===index?'selected':''}>${String.fromCharCode(65+index)}</option>`).join('')}</select></label><label class="mt-3 block text-sm font-semibold text-slate-700">Marks<input name="marks" type="number" min="1" required value="${question.marks}" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"></label></div>
+          </div>
+          <div class="mt-4 flex flex-wrap items-center gap-3"><button class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50">Save Question</button><span class="question-notice text-sm text-emerald-700" role="status"></span></div>
+        </form>
+      </article>`;
+    }
+
+    function renderResults(data) {
+      const attempts = [...data.attempts].sort((a,b) => b.score-a.score || a.time_taken_seconds-b.time_taken_seconds || new Date(a.submitted_at)-new Date(b.submitted_at));
+      const average = attempts.length ? attempts.reduce((sum,attempt)=>sum+attempt.score,0)/attempts.length : null;
+      document.querySelector('#result-attempts').textContent = attempts.length;
+      document.querySelector('#average-score').textContent = average === null ? '—' : `${average.toFixed(1)} marks`;
+      document.querySelector('#top-score').textContent = attempts.length ? `${attempts[0].score}/${attempts[0].total_marks}` : '—';
+      document.querySelector('#leaderboard').innerHTML = attempts.length ? `<table class="w-full min-w-[28rem] text-left text-sm">
+        <thead><tr class="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500"><th class="py-2 pr-3">#</th><th class="py-2 pr-3">Student</th><th class="py-2 pr-3">Score</th><th class="py-2">Time</th></tr></thead>
+        <tbody>${attempts.map((attempt,index)=>`<tr class="border-b border-slate-100"><td class="py-3 pr-3 font-bold text-indigo-600">${index+1}</td><td class="py-3 pr-3 font-semibold">${escapeHtml(attempt.student_name)}</td><td class="py-3 pr-3">${attempt.score}/${attempt.total_marks}</td><td class="py-3">${formatTime(attempt.time_taken_seconds)}</td></tr>`).join('')}</tbody></table>` :
+        '<p class="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No submissions yet. Share your quiz link to get started.</p>';
+      document.querySelector('#accuracy').innerHTML = data.questions.length ? data.questions.map(question=>{
+        const correct = attempts.filter(attempt=>attempt.answers?.[String(question.id)]===question.correct_index).length;
+        const percent = attempts.length ? Math.round(correct/attempts.length*100) : 0;
+        return `<div><div class="mb-1.5 flex justify-between gap-3 text-sm"><span class="line-clamp-2 font-medium text-slate-700">${escapeHtml(question.prompt)}</span><span class="shrink-0 font-bold text-slate-600">${percent}%</span></div><div class="h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-indigo-500 transition-all" style="width:${percent}%"></div></div><p class="mt-1 text-xs text-slate-400">${correct} of ${attempts.length} correct</p></div>`;
+      }).join('') : '<p class="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Add questions to see accuracy.</p>';
+    }
+    function formatTime(seconds) { return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`; }
+
+    async function loadQuiz() {
+      try {
+        quizData = await api(`/api/quizzes/${quizId}`);
+        pageState.classList.add('hidden'); editor.classList.remove('hidden');
+        document.querySelector('#page-title').textContent = quizData.title;
+        for (const field of ['title','subject','duration_minutes','description']) document.querySelector(`#quiz-form [name="${field}"]`).value = quizData[field] ?? '';
+        const studentPath = `/t/${encodeURIComponent(quizData.slug)}`;
+        document.querySelector('#student-url').textContent = new URL(studentPath, location.origin).href;
+        document.querySelector('#open-student-link').href = studentPath;
+        const publish = document.querySelector('#publish-toggle');
+        publish.textContent = quizData.status === 'published' ? 'Unpublish quiz' : 'Publish quiz';
+        publish.className = `rounded-xl px-4 py-2.5 text-sm font-bold text-white ${quizData.status==='published'?'bg-slate-700 hover:bg-slate-800':'bg-emerald-600 hover:bg-emerald-700'}`;
+        document.querySelector('#question-count').textContent = `(${quizData.questions.length})`;
+        document.querySelector('#questions').innerHTML = quizData.questions.length ? quizData.questions.map(renderQuestion).join('') :
+          '<div class="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center text-sm text-slate-500">No questions yet. Add the first question below.</div>';
+        renderResults(quizData);
+      } catch (error) {
+        pageState.textContent = `${error.message}. The quiz could not be loaded.`;
+        pageState.className = 'mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700';
+      }
+    }
+
+    document.querySelector('#quiz-form').addEventListener('submit', async event => {
+      event.preventDefault(); const button=document.querySelector('#save-quiz'); button.disabled=true; button.textContent='Saving…';
+      const data=Object.fromEntries(new FormData(event.currentTarget)); data.duration_minutes=Number(data.duration_minutes);
+      try { await api(`/api/quizzes/${quizId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); announce('Quiz details saved.'); await loadQuiz(); }
+      catch(error){announce(error.message,true);}
+      finally{button.disabled=false;button.textContent='Save Changes';}
+    });
+    document.querySelector('#publish-toggle').addEventListener('click', async event => {
+      const button=event.currentTarget; button.disabled=true;
+      try { const status=quizData.status==='published'?'draft':'published'; await api(`/api/quizzes/${quizId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})}); announce(status==='published'?'Quiz published. Students can now open the share link.':'Quiz unpublished. The student link is no longer available.'); await loadQuiz(); }
+      catch(error){announce(error.message,true);}
+      finally{button.disabled=false;}
+    });
+    document.querySelector('#copy-student-link').addEventListener('click', async event => {
+      try { await copyStudentLink(); event.currentTarget.textContent='Copied!'; setTimeout(()=>event.currentTarget.textContent='Copy Student Link',1500); }
+      catch(error){announce(error.message,true);}
+    });
+    document.querySelector('#questions').addEventListener('submit', async event => {
+      const form=event.target.closest('.question-form'); if(!form)return; event.preventDefault();
+      const formData=new FormData(form); const button=form.querySelector('button[type="submit"],button:not([type])'); button.disabled=true;
+      const body={prompt:formData.get('prompt'),options:formData.getAll('option'),correct_index:Number(formData.get('correct_index')),explanation:formData.get('explanation'),marks:Number(formData.get('marks'))};
+      try { await api(`/api/questions/${form.dataset.id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); form.querySelector('.question-notice').textContent='Saved'; await loadQuiz(); }
+      catch(error){form.querySelector('.question-notice').textContent=error.message;form.querySelector('.question-notice').className='question-notice text-sm text-rose-600';}
+      finally{button.disabled=false;}
+    });
+    document.querySelector('#questions').addEventListener('click', async event => {
+      const button=event.target.closest('[data-delete-question]'); if(!button)return;
+      if(!window.confirm('Delete this question?'))return; button.disabled=true;
+      try{await api(`/api/questions/${button.dataset.deleteQuestion}`,{method:'DELETE'});announce('Question deleted.');await loadQuiz();}
+      catch(error){announce(error.message,true);button.disabled=false;}
+    });
+    document.querySelector('#question-form').addEventListener('submit', async event => {
+      event.preventDefault(); const form=event.currentTarget; const button=document.querySelector('#add-question'); button.disabled=true; button.textContent='Adding…';
+      const data=new FormData(form); const body={prompt:data.get('prompt'),options:data.getAll('option'),correct_index:Number(data.get('correct_index')),explanation:data.get('explanation'),marks:Number(data.get('marks'))};
+      try{await api(`/api/quizzes/${quizId}/questions`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});form.reset();form.elements.marks.value=1;document.querySelector('#add-error').textContent='';announce('Question added.');await loadQuiz();}
+      catch(error){document.querySelector('#add-error').textContent=error.message;}
+      finally{button.disabled=false;button.textContent='Add Question';}
+    });
+    loadQuiz();
+  </script>
+</body>
+</html>
