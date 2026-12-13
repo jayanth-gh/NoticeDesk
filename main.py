@@ -1,96 +1,197 @@
+import hashlib
+import hmac
+import os
+import time
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
-import os
+from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from database import Base, engine, get_db
-from mcp_server import mcp
-from models import Attempt, Question, Quiz, generate_slug
+from mcp_server import MCP_SECRET, mcp
+from models import ActivityLog, ChecklistItem, Client, Notice, compute_notice_status
 from schemas import (
-    AnswerSubmission,
-    QuestionCreate,
-    QuestionOut,
-    QuestionUpdate,
-    QuizCreate,
-    QuizDetailOut,
-    QuizOut,
-    QuizUpdate,
-    PublicQuizOut,
-    SubmissionResult,
+    CALoginRequest,
+    ChecklistItemCreate,
+    ChecklistItemUpdate,
+    ClientCreate,
+    NoticeCreate,
+    NoticeUpdate,
+    PublicChecklistItemUpdate,
 )
 
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
+BASE_DIR = Path(__file__).resolve().parent
+CA_EMAIL = os.getenv("CA_EMAIL", "ca@noticedesk.in").strip()
+CA_PASSWORD = os.getenv("CA_PASSWORD", "noticedesk2026")
+SESSION_COOKIE = "noticedesk_session"
+SESSION_MAX_AGE = 12 * 60 * 60
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
-def _quiz_summary(quiz: Quiz) -> dict[str, Any]:
+def _session_signature(payload: str) -> str:
+    return hmac.new(CA_PASSWORD.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def _valid_session(cookie: str | None) -> bool:
+    if not cookie or "." not in cookie:
+        return False
+    timestamp, signature = cookie.rsplit(".", 1)
+    if not timestamp.isdecimal():
+        return False
+    issued_at = int(timestamp)
+    now = int(time.time())
+    return (
+        issued_at <= now
+        and now - issued_at <= SESSION_MAX_AGE
+        and hmac.compare_digest(signature, _session_signature(timestamp))
+    )
+
+
+def _set_session_cookie(response: Response, request: Request) -> None:
+    timestamp = str(int(time.time()))
+    response.set_cookie(
+        SESSION_COOKIE,
+        f"{timestamp}.{_session_signature(timestamp)}",
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/",
+    )
+
+
+def _status_for(notice: Notice) -> dict[str, int | str]:
+    return compute_notice_status(notice.deadline, notice.checklist_items, notice.is_closed)
+
+
+def _notice_summary(notice: Notice) -> dict[str, Any]:
     return {
-        "id": quiz.id,
-        "slug": quiz.slug,
-        "title": quiz.title,
-        "subject": quiz.subject,
-        "description": quiz.description,
-        "duration_minutes": quiz.duration_minutes,
-        "status": quiz.status,
-        "created_at": quiz.created_at,
-        "question_count": len(quiz.questions),
-        "attempt_count": len(quiz.attempts),
+        "id": notice.id,
+        "notice_id": notice.id,
+        "client_id": notice.client_id,
+        "client_name": notice.client.name,
+        "client_token": notice.client.private_link_token,
+        "notice_type": notice.notice_type,
+        "period": notice.period,
+        "issue_summary": notice.issue_summary,
+        "amount": notice.amount,
+        "deadline": notice.deadline.isoformat(),
+        "client_explanation": notice.client_explanation,
+        "explanation_approved": notice.explanation_approved,
+        "ca_notes": notice.ca_notes,
+        "is_closed": notice.is_closed,
+        "created_at": notice.created_at.isoformat(),
+        **_status_for(notice),
     }
 
 
-def _get_quiz_or_404(db: Session, quiz_id: int) -> Quiz:
-    quiz = (
-        db.query(Quiz)
-        .options(joinedload(Quiz.questions), joinedload(Quiz.attempts))
-        .filter(Quiz.id == quiz_id)
-        .first()
-    )
-    if quiz is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
-    return quiz
+def _activity(db: Session, notice_id: int, actor: str, action: str) -> None:
+    db.add(ActivityLog(notice_id=notice_id, actor=actor, action=action))
 
 
-def _seed_demo_quiz(db: Session) -> None:
-    if db.query(Quiz.id).first() is not None:
+def _get_notice(db: Session, notice_id: int, with_client: bool = True) -> Notice:
+    query = db.query(Notice).options(joinedload(Notice.checklist_items))
+    if with_client:
+        query = query.options(joinedload(Notice.client))
+    notice = query.filter(Notice.id == notice_id).first()
+    if notice is None:
+        raise HTTPException(status_code=404, detail="Notice not found.")
+    return notice
+
+
+def _seed_demo_data(db: Session) -> None:
+    if db.query(Client.id).first() is not None:
         return
-    quiz = Quiz(
-        slug="eamcet-physics-kinematics",
-        title="EAMCET Physics: Kinematics & Laws of Motion",
-        subject="Physics",
-        description="A five-question practice quiz covering kinematics and Newton's laws of motion.",
-        duration_minutes=10,
-        status="published",
-    )
-    questions = [
-        ("A body starts from rest and accelerates uniformly at 2 m/s². What is its speed after 5 s?",
-         ["5 m/s", "10 m/s", "15 m/s", "20 m/s"], 1,
-         "Use v = u + at = 0 + 2 × 5 = 10 m/s."),
-        ("The slope of a velocity-time graph represents which quantity?",
-         ["Displacement", "Momentum", "Acceleration", "Force"], 2,
-         "The gradient of a velocity-time graph is change in velocity divided by time."),
-        ("A 4 kg object experiences a net force of 12 N. What is its acceleration?",
-         ["2 m/s²", "3 m/s²", "4 m/s²", "48 m/s²"], 1,
-         "Newton's second law gives a = F/m = 12/4 = 3 m/s²."),
-        ("Which law explains the recoil of a gun when a bullet is fired?",
-         ["Newton's first law", "Newton's second law", "Newton's third law", "Law of gravitation"], 2,
-         "The bullet's forward action is paired with an equal and opposite force on the gun."),
-        ("A car travels 100 m in 5 s at constant speed. What is its speed?",
-         ["5 m/s", "10 m/s", "20 m/s", "50 m/s"], 2,
-         "Speed = distance/time = 100/5 = 20 m/s."),
+
+    today = date.today()
+    sample_data = [
+        {
+            "name": "Vijaya Agro Traders",
+            "phone": None,
+            "notice_type": "GST DRC-01",
+            "period": "FY 2024-25 / Q3",
+            "issue_summary": "Proposed tax liability mismatch between GSTR-1 and GSTR-3B.",
+            "amount": "₹1,48,500",
+            "days": 4,
+            "explanation": "The variance relates to a credit note recorded in the next return period.",
+            "approved": False,
+            "notes": "Review sales register and prepare a response before the deadline.",
+            "documents": [
+                ("GSTR-1 and GSTR-3B for Q3", "pending"),
+                ("Sales register for October–December", "pending"),
+                ("Credit note supporting documents", "client_sent"),
+                ("Relevant purchase invoices", "received"),
+            ],
+        },
+        {
+            "name": "Krishna Precision Components",
+            "phone": None,
+            "notice_type": "GST ASMT-10",
+            "period": "FY 2024-25 / Annual",
+            "issue_summary": "Annual return scrutiny query regarding input tax credit reconciliation.",
+            "amount": "₹82,300",
+            "days": 12,
+            "explanation": "The reconciliation is being prepared from the purchase ledger and filed returns.",
+            "approved": False,
+            "notes": "Check the ITC reconciliation against the annual return.",
+            "documents": [
+                ("GSTR-9 and GSTR-9C working papers", "received"),
+                ("Purchase ledger for FY 2024-25", "pending"),
+                ("ITC reconciliation statement", "received"),
+                ("Vendor credit note list", "received"),
+            ],
+        },
+        {
+            "name": "Godavari Cold Storage Pvt Ltd",
+            "phone": None,
+            "notice_type": "Income Tax 143(1)",
+            "period": "AY 2025-26",
+            "issue_summary": "Intimation proposes an adjustment to the reported tax credit.",
+            "amount": "₹24,750",
+            "days": 24,
+            "explanation": "The proposed adjustment is being compared with the tax credit statement.",
+            "approved": False,
+            "notes": "All supporting documents received; review intimation and reconcile.",
+            "documents": [
+                ("Income tax return acknowledgement", "received"),
+                ("Form 26AS and AIS", "received"),
+                ("Tax payment challans", "received"),
+                ("Adjustment working paper", "received"),
+            ],
+        },
     ]
-    quiz.questions = [
-        Question(order_index=index, prompt=prompt, options=options, correct_index=answer, explanation=explanation, marks=1)
-        for index, (prompt, options, answer, explanation) in enumerate(questions)
-    ]
-    db.add(quiz)
+
+    for data in sample_data:
+        client = Client(name=data["name"], phone=data["phone"])
+        notice = Notice(
+            client=client,
+            notice_type=data["notice_type"],
+            period=data["period"],
+            issue_summary=data["issue_summary"],
+            amount=data["amount"],
+            deadline=date.fromordinal(today.toordinal() + data["days"]),
+            client_explanation=data["explanation"],
+            explanation_approved=data["approved"],
+            ca_notes=data["notes"],
+        )
+        notice.checklist_items = [
+            ChecklistItem(description=description, status=item_status)
+            for description, item_status in data["documents"]
+        ]
+        notice.activity_log.append(ActivityLog(actor="CA", action="Demo notice created"))
+        db.add(notice)
     db.commit()
 
 
@@ -98,43 +199,99 @@ def _seed_demo_quiz(db: Session) -> None:
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     with Session(engine) as db:
-        _seed_demo_quiz(db)
+        _seed_demo_data(db)
     async with mcp.session_manager.run():
         yield
 
 
-app = FastAPI(title="TestCraft", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="NoticeDesk", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def dashboard(request: Request):
-    return TEMPLATES.TemplateResponse(request=request, name="index.html", context={"base_url": BASE_URL})
-
-
-@app.get("/teacher/quiz/{quiz_id}", response_class=HTMLResponse, include_in_schema=False)
-def teacher_quiz_page(request: Request, quiz_id: int, db: Session = Depends(get_db)):
-    _get_quiz_or_404(db, quiz_id)
-    return TEMPLATES.TemplateResponse(
-        request=request,
-        name="teacher_quiz.html",
-        context={"quiz_id": quiz_id, "base_url": BASE_URL},
+@app.middleware("http")
+async def protect_ca_routes(request: Request, call_next):
+    path = request.url.path
+    public = (
+        path in {"/health", "/login", "/api/login", "/logout", "/api/logout", "/openapi.json", "/docs", "/redoc"}
+        or path == "/static"
+        or path.startswith("/static/")
+        or path.startswith("/c/")
+        or path.startswith("/api/public/c/")
+        or path == f"/mcp/{MCP_SECRET}"
+        or path.startswith(f"/mcp/{MCP_SECRET}/")
     )
+    if not public and not _valid_session(request.cookies.get(SESSION_COOKIE)):
+        if path.startswith("/api/"):
+            return JSONResponse(status_code=401, content={"detail": "CA login required."})
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    return await call_next(request)
 
 
-@app.get("/t/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def student_quiz_page(request: Request, slug: str):
-    return TEMPLATES.TemplateResponse(
-        request=request,
-        name="student_quiz.html",
-        context={"slug": slug, "base_url": BASE_URL},
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page(request: Request):
+    return TEMPLATES.TemplateResponse(request=request, name="login.html", context={"error": None})
+
+
+async def _login_values(request: Request) -> dict[str, Any]:
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        return await request.json()
+    body = (await request.body()).decode("utf-8")
+    return {key: values[-1] for key, values in parse_qs(body).items()}
+
+
+def _valid_ca_credentials(payload: CALoginRequest) -> bool:
+    email_matches = hmac.compare_digest(payload.email.encode("utf-8"), CA_EMAIL.casefold().encode("utf-8"))
+    password_matches = hmac.compare_digest(payload.password.encode("utf-8"), CA_PASSWORD.encode("utf-8"))
+    return email_matches and password_matches
+
+
+@app.post("/api/login")
+async def api_login(request: Request, payload: CALoginRequest):
+    if not _valid_ca_credentials(payload):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    response = JSONResponse({"authenticated": True})
+    _set_session_cookie(response, request)
+    return response
+
+
+@app.post("/login", include_in_schema=False)
+async def form_login(request: Request):
+    values = await _login_values(request)
+    payload = CALoginRequest(
+        email=str(values.get("email", "")),
+        password=str(values.get("password", "")),
     )
+    if not _valid_ca_credentials(payload):
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"error": "Invalid email or password."},
+            status_code=401,
+        )
+    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    _set_session_cookie(response, request)
+    return response
+
+
+@app.post("/logout", include_in_schema=False)
+def form_logout():
+    response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+@app.post("/api/logout")
+def api_logout():
+    response = JSONResponse({"authenticated": False})
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
 
 
 @app.get("/health")
@@ -143,195 +300,312 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/quizzes", response_model=list[QuizOut])
-def list_quizzes(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    quizzes = (
-        db.query(Quiz)
-        .options(joinedload(Quiz.questions), joinedload(Quiz.attempts))
-        .order_by(Quiz.created_at.desc(), Quiz.id.desc())
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def dashboard(request: Request, db: Session = Depends(get_db)):
+    notices = (
+        db.query(Notice)
+        .options(joinedload(Notice.client), joinedload(Notice.checklist_items))
+        .order_by(Notice.deadline.asc(), Notice.id.asc())
         .all()
     )
-    return [_quiz_summary(quiz) for quiz in quizzes]
+    notice_summaries = [_notice_summary(notice) for notice in notices]
+    status_order = {"RED": 0, "AMBER": 1, "GREEN": 2, "CLOSED": 3}
+    notice_summaries.sort(key=lambda item: (status_order[item["status"]], item["days_left"], item["notice_id"]))
+    open_notices = [item for item in notice_summaries if item["status"] != "CLOSED"]
+    clients = db.query(Client).order_by(Client.name.asc()).all()
+    return TEMPLATES.TemplateResponse(
+        request=request,
+        name="dashboard.html",
+        context={
+            "notices": notice_summaries,
+            "open_notice_count": len(open_notices),
+            "urgent_notice_count": sum(item["status"] == "RED" for item in open_notices),
+            "pending_document_count": sum(item["pending_docs"] for item in open_notices),
+            "clients": clients,
+            "base_url": BASE_URL,
+            "mcp_endpoint": f"{BASE_URL}/mcp/{MCP_SECRET}",
+        },
+    )
 
 
-@app.post("/api/quizzes", response_model=QuizOut, status_code=status.HTTP_201_CREATED)
-def create_quiz(payload: QuizCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
-    quiz_data = payload.model_dump()
-    quiz_data["title"] = payload.title.strip()
-    quiz_data["subject"] = payload.subject.strip()
-    quiz = Quiz(slug=generate_slug(payload.title), **quiz_data)
-    db.add(quiz)
-    db.commit()
-    db.refresh(quiz)
-    return _quiz_summary(quiz)
+@app.get("/cases/{notice_id}", response_class=HTMLResponse, include_in_schema=False)
+def case_page(request: Request, notice_id: int, db: Session = Depends(get_db)):
+    notice = _get_notice(db, notice_id)
+    return TEMPLATES.TemplateResponse(
+        request=request,
+        name="case.html",
+        context={
+            "notice": _notice_summary(notice),
+            "checklist_items": notice.checklist_items,
+            "activity_log": sorted(notice.activity_log, key=lambda entry: entry.created_at)[-50:],
+            "client_url": f"{BASE_URL}/c/{notice.client.private_link_token}",
+            "client_last_opened_at": (
+                notice.client.last_opened_at.strftime("%d %b %Y, %I:%M %p")
+                if notice.client.last_opened_at
+                else None
+            ),
+        },
+    )
 
 
-@app.get("/api/quizzes/{quiz_id}", response_model=QuizDetailOut)
-def get_quiz(quiz_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    quiz = _get_quiz_or_404(db, quiz_id)
-    result = _quiz_summary(quiz)
-    result["questions"] = quiz.questions
-    result["attempts"] = sorted(quiz.attempts, key=lambda attempt: attempt.submitted_at, reverse=True)
+@app.get("/clients/new", response_class=HTMLResponse, include_in_schema=False)
+def new_client_page(request: Request):
+    return TEMPLATES.TemplateResponse(request=request, name="client_new.html", context={})
+
+
+@app.get("/notices/new", response_class=HTMLResponse, include_in_schema=False)
+def new_notice_page(request: Request, db: Session = Depends(get_db)):
+    clients = db.query(Client).order_by(Client.name.asc()).all()
+    return TEMPLATES.TemplateResponse(request=request, name="notice_new.html", context={"clients": clients})
+
+
+@app.get("/api/clients")
+def list_clients(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    clients = db.query(Client).order_by(Client.name.asc()).all()
+    return [
+        {
+            "id": client.id,
+            "name": client.name,
+            "phone": client.phone,
+            "client_url": f"{BASE_URL}/c/{client.private_link_token}",
+            "created_at": client.created_at.isoformat(),
+        }
+        for client in clients
+    ]
+
+
+@app.post("/api/clients", status_code=status.HTTP_201_CREATED)
+def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    client = Client(name=payload.name, phone=payload.phone.strip() if payload.phone else None)
+    db.add(client)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A client with this name already exists.") from exc
+    db.refresh(client)
+    return {
+        "id": client.id,
+        "name": client.name,
+        "phone": client.phone,
+        "private_link_token": client.private_link_token,
+        "client_url": f"{BASE_URL}/c/{client.private_link_token}",
+    }
+
+
+@app.get("/api/notices")
+def list_notices(only_open: bool = False, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    query = (
+        db.query(Notice)
+        .options(joinedload(Notice.client), joinedload(Notice.checklist_items))
+        .order_by(Notice.deadline.asc(), Notice.id.asc())
+    )
+    if only_open:
+        query = query.filter(Notice.is_closed.is_(False))
+    return [_notice_summary(notice) for notice in query.all()]
+
+
+@app.get("/api/notices/{notice_id}")
+def get_notice(notice_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    notice = _get_notice(db, notice_id)
+    result = _notice_summary(notice)
+    result["checklist_items"] = [
+        {
+            "id": item.id,
+            "description": item.description,
+            "status": item.status,
+            "client_note": item.client_note,
+            "updated_by": item.updated_by,
+            "updated_at": item.updated_at.isoformat(),
+        }
+        for item in notice.checklist_items
+    ]
+    result["activity_log"] = [
+        {"actor": entry.actor, "action": entry.action, "created_at": entry.created_at.isoformat()}
+        for entry in sorted(notice.activity_log, key=lambda item: item.created_at, reverse=True)[:10]
+    ]
     return result
 
 
-@app.put("/api/quizzes/{quiz_id}", response_model=QuizOut)
-def update_quiz(quiz_id: int, payload: QuizUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
-    quiz = db.get(Quiz, quiz_id)
-    if quiz is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
-    changes = payload.model_dump(exclude_unset=True)
-    for key, value in changes.items():
-        if key != "description" and value is None:
-            raise HTTPException(status_code=422, detail=f"{key} cannot be null.")
-        setattr(quiz, key, value)
-    db.commit()
-    db.refresh(quiz)
-    return _quiz_summary(quiz)
-
-
-@app.delete("/api/quizzes/{quiz_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_quiz(quiz_id: int, db: Session = Depends(get_db)) -> Response:
-    quiz = db.get(Quiz, quiz_id)
-    if quiz is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
-    db.delete(quiz)
-    db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.post("/api/quizzes/{quiz_id}/questions", response_model=QuestionOut, status_code=status.HTTP_201_CREATED)
-def create_question(quiz_id: int, payload: QuestionCreate, db: Session = Depends(get_db)) -> Question:
-    if db.get(Quiz, quiz_id) is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
-    data = payload.model_dump()
-    if "order_index" not in payload.model_fields_set:
-        max_order = (
-            db.query(Question.order_index)
-            .filter(Question.quiz_id == quiz_id)
-            .order_by(Question.order_index.desc())
-            .limit(1)
-            .scalar()
-        )
-        data["order_index"] = (max_order if max_order is not None else -1) + 1
-    question = Question(quiz_id=quiz_id, **data)
-    db.add(question)
-    db.commit()
-    db.refresh(question)
-    return question
-
-
-@app.put("/api/questions/{question_id}", response_model=QuestionOut)
-def update_question(question_id: int, payload: QuestionUpdate, db: Session = Depends(get_db)) -> Question:
-    question = db.get(Question, question_id)
-    if question is None:
-        raise HTTPException(status_code=404, detail="Question not found.")
-    changes = payload.model_dump(exclude_unset=True)
-    for key, value in changes.items():
-        if key != "explanation" and value is None:
-            raise HTTPException(status_code=422, detail=f"{key} cannot be null.")
-        setattr(question, key, value)
-    db.commit()
-    db.refresh(question)
-    return question
-
-
-@app.delete("/api/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_question(question_id: int, db: Session = Depends(get_db)) -> Response:
-    question = db.get(Question, question_id)
-    if question is None:
-        raise HTTPException(status_code=404, detail="Question not found.")
-    db.delete(question)
-    db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@app.get("/api/public/t/{slug}", response_model=PublicQuizOut)
-def get_public_quiz(slug: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    quiz = (
-        db.query(Quiz)
-        .options(joinedload(Quiz.questions))
-        .filter(Quiz.slug == slug, Quiz.status == "published")
-        .first()
+@app.post("/api/notices", status_code=status.HTTP_201_CREATED)
+def create_notice(payload: NoticeCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    client = db.get(Client, payload.client_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail="Client not found.")
+    notice = Notice(
+        client=client,
+        notice_type=payload.notice_type.strip(),
+        period=payload.period.strip(),
+        issue_summary=payload.issue_summary.strip(),
+        amount=payload.amount.strip() if payload.amount else None,
+        deadline=payload.deadline,
+        client_explanation=payload.client_explanation,
+        ca_notes=payload.ca_notes,
     )
-    if quiz is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
+    for description in payload.required_documents:
+        if not description.strip():
+            raise HTTPException(status_code=422, detail="Document descriptions must not be blank.")
+        notice.checklist_items.append(ChecklistItem(description=description.strip()))
+    db.add(notice)
+    db.flush()
+    _activity(db, notice.id, "CA", "Created notice")
+    db.commit()
+    return _notice_summary(_get_notice(db, notice.id))
+
+
+@app.patch("/api/notices/{notice_id}")
+@app.put("/api/notices/{notice_id}")
+def update_notice(notice_id: int, payload: NoticeUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    notice = _get_notice(db, notice_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one notice field must be provided.")
+    for field, value in changes.items():
+        if value is not None or field == "amount":
+            setattr(notice, field, value)
+    _activity(db, notice.id, "CA", "Updated notice details")
+    db.commit()
+    return _notice_summary(_get_notice(db, notice.id))
+
+
+@app.post("/api/notices/{notice_id}/items", status_code=status.HTTP_201_CREATED)
+def add_checklist_item(
+    notice_id: int, payload: ChecklistItemCreate, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    notice = db.get(Notice, notice_id)
+    if notice is None:
+        raise HTTPException(status_code=404, detail="Notice not found.")
+    item = ChecklistItem(notice_id=notice_id, description=payload.description)
+    db.add(item)
+    _activity(db, notice_id, "CA", f"Added document: {payload.description}")
+    db.commit()
+    db.refresh(item)
     return {
-        "id": quiz.id,
-        "slug": quiz.slug,
-        "title": quiz.title,
-        "subject": quiz.subject,
-        "description": quiz.description,
-        "duration_minutes": quiz.duration_minutes,
-        "questions": [
-            {
-                "id": question.id,
-                "order_index": question.order_index,
-                "prompt": question.prompt,
-                "options": question.options,
-                "marks": question.marks,
-            }
-            for question in quiz.questions
-        ],
+        "id": item.id,
+        "notice_id": item.notice_id,
+        "description": item.description,
+        "status": item.status,
+        "client_note": item.client_note,
+        "updated_by": item.updated_by,
     }
 
 
-@app.post("/api/public/t/{slug}/submit", response_model=SubmissionResult, status_code=status.HTTP_201_CREATED)
-def submit_quiz(slug: str, payload: AnswerSubmission, db: Session = Depends(get_db)) -> dict[str, Any]:
-    quiz = (
-        db.query(Quiz)
-        .options(joinedload(Quiz.questions))
-        .filter(Quiz.slug == slug, Quiz.status == "published")
-        .first()
-    )
-    if quiz is None:
-        raise HTTPException(status_code=404, detail="Quiz not found.")
-
-    question_ids = {str(question.id) for question in quiz.questions}
-    unknown_ids = set(payload.answers) - question_ids
-    if unknown_ids:
-        raise HTTPException(status_code=422, detail={"unknown_question_ids": sorted(unknown_ids)})
-
-    score = 0
-    total_marks = sum(question.marks for question in quiz.questions)
-    breakdown = []
-    for question in quiz.questions:
-        selected = payload.answers.get(str(question.id))
-        is_correct = selected == question.correct_index
-        marks_awarded = question.marks if is_correct else 0
-        score += marks_awarded
-        breakdown.append({
-            "question_id": question.id,
-            "prompt": question.prompt,
-            "options": question.options,
-            "selected_index": selected,
-            "correct_index": question.correct_index,
-            "is_correct": is_correct,
-            "marks_awarded": marks_awarded,
-            "marks_possible": question.marks,
-            "explanation": question.explanation,
-        })
-
-    attempt = Attempt(
-        quiz_id=quiz.id,
-        student_name=payload.student_name.strip(),
-        student_email=str(payload.student_email) if payload.student_email else None,
-        answers=payload.answers,
-        score=score,
-        total_marks=total_marks,
-        time_taken_seconds=payload.time_taken_seconds,
-    )
-    db.add(attempt)
+@app.patch("/api/checklist-items/{item_id}")
+def update_checklist_item(
+    item_id: int, payload: ChecklistItemUpdate, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    item = db.get(ChecklistItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Checklist item not found.")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one checklist field must be provided.")
+    for field, value in changes.items():
+        if value is not None:
+            setattr(item, field, value)
+    item.updated_by = "CA"
+    _activity(db, item.notice_id, "CA", f"Updated document: {item.description} ({item.status})")
     db.commit()
-    db.refresh(attempt)
+    db.refresh(item)
     return {
-        "attempt_id": attempt.id,
-        "score": score,
-        "total_marks": total_marks,
-        "percentage": round(score / total_marks * 100, 2) if total_marks else 0.0,
-        "breakdown": breakdown,
+        "id": item.id,
+        "notice_id": item.notice_id,
+        "description": item.description,
+        "status": item.status,
+        "client_note": item.client_note,
+        "updated_by": item.updated_by,
+        "updated_at": item.updated_at.isoformat(),
     }
 
+
+def _client_by_token(db: Session, token: str) -> Client:
+    client = db.query(Client).filter(Client.private_link_token == token).first()
+    if client is None:
+        raise HTTPException(status_code=404, detail="Client portal not found.")
+    return client
+
+
+@app.get("/c/{token}", response_class=HTMLResponse, include_in_schema=False)
+def client_portal(request: Request, token: str, db: Session = Depends(get_db)):
+    client = _client_by_token(db, token)
+    client.last_opened_at = datetime.now(timezone.utc)
+    notices = (
+        db.query(Notice)
+        .options(joinedload(Notice.checklist_items))
+        .filter(Notice.client_id == client.id)
+        .order_by(Notice.deadline.asc(), Notice.id.asc())
+        .all()
+    )
+    for notice in notices:
+        _activity(db, notice.id, "Client", "Client opened portal")
+    db.commit()
+
+    return TEMPLATES.TemplateResponse(
+        request=request,
+        name="client.html",
+        context={"client": client, "client_token": token},
+    )
+
+
+@app.get("/api/public/c/{token}/notices")
+def get_public_notices(token: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    client = _client_by_token(db, token)
+    notices = (
+        db.query(Notice)
+        .options(joinedload(Notice.checklist_items))
+        .filter(Notice.client_id == client.id)
+        .order_by(Notice.deadline.asc(), Notice.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": notice.id,
+            "notice_type": notice.notice_type,
+            "period": notice.period,
+            "issue_summary": notice.issue_summary,
+            "amount": notice.amount,
+            "deadline": notice.deadline.isoformat(),
+            "client_explanation": notice.client_explanation if notice.explanation_approved else None,
+            "explanation_approved": notice.explanation_approved,
+            **_status_for(notice),
+            "checklist_items": [
+                {
+                    "id": item.id,
+                    "description": item.description,
+                    "status": item.status,
+                    "client_note": item.client_note,
+                }
+                for item in notice.checklist_items
+            ],
+        }
+        for notice in notices
+    ]
+
+
+@app.post("/api/public/c/{token}/items/{item_id}")
+def client_update_item(
+    token: str,
+    item_id: int,
+    payload: PublicChecklistItemUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    client = _client_by_token(db, token)
+    item = db.get(ChecklistItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Checklist item not found.")
+    notice = db.get(Notice, item.notice_id)
+    if notice is None or notice.client_id != client.id:
+        raise HTTPException(status_code=404, detail="Checklist item not found.")
+    item.status = payload.status
+    item.client_note = payload.client_note.strip()
+    item.updated_by = "Client"
+    _activity(db, notice.id, "Client", f"Marked document sent: {item.description}")
+    db.commit()
+    db.refresh(item)
+    return {"id": item.id, "status": item.status, "client_note": item.client_note}
+
+
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 mcp_asgi_app = mcp.streamable_http_app()
 app.mount("/", mcp_asgi_app)

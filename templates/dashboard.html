@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}NoticeDesk · Dashboard{% endblock %}
+{% block page_id %}dashboard{% endblock %}
+{% block eyebrow %}Practice overview{% endblock %}
+{% block page_title %}Notice dashboard{% endblock %}
+{% block page_description %}Stay ahead of client documents, response deadlines, and open tax notices.{% endblock %}
+{% block page_actions %}
+  <a class="button button-secondary" href="/clients/new">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1.5A5.5 5.5 0 0 1 8.5 13h1a5.5 5.5 0 0 1 5.5 5.5V20zM19 8v6m-3-3h6"/></svg>
+    Add Client
+  </a>
+  <a class="button button-primary" href="/notices/new">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    Add Notice
+  </a>
+{% endblock %}
+
+{% block content %}
+  {% set due_soon = namespace(count=0) %}
+  {% for notice in notices %}
+    {% if notice.status != 'CLOSED' and notice.days_left >= 0 and notice.days_left <= 7 %}
+      {% set due_soon.count = due_soon.count + 1 %}
+    {% endif %}
+  {% endfor %}
+
+  <section class="stats-grid" aria-label="Notice overview filters">
+    <button class="stat-card" type="button" data-quick-filter="open" aria-pressed="false">
+      <span class="stat-top"><span>Open notices</span><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM8 9h8M8 13h5"/></svg></span></span>
+      <span><span class="stat-value">{{ open_notice_count }}</span><span class="stat-hint">View all active cases</span></span>
+    </button>
+    <button class="stat-card stat-card--urgent" type="button" data-quick-filter="urgent" aria-pressed="false">
+      <span class="stat-top"><span>Urgent · RED</span><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3zM12 9v5m0 3h.01"/></svg></span></span>
+      <span><span class="stat-value">{{ urgent_notice_count }}</span><span class="stat-hint">Needs immediate attention</span></span>
+    </button>
+    <button class="stat-card stat-card--docs" type="button" data-quick-filter="pending" aria-pressed="false">
+      <span class="stat-top"><span>Documents pending</span><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5m-9 4h5m-5 4h5"/></svg></span></span>
+      <span><span class="stat-value">{{ pending_document_count }}</span><span class="stat-hint">Awaiting client documents</span></span>
+    </button>
+    <button class="stat-card stat-card--due" type="button" data-quick-filter="due7" aria-pressed="false">
+      <span class="stat-top"><span>Due in 7 days</span><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-12 4h3m-3 3h6"/></svg></span></span>
+      <span><span class="stat-value">{{ due_soon.count }}</span><span class="stat-hint">Upcoming response dates</span></span>
+    </button>
+  </section>
+
+  <section class="card notice-panel" aria-labelledby="notice-table-title">
+    <div class="toolbar">
+      <div class="toolbar-heading">
+        <div><h2 id="notice-table-title">Notices</h2><p>Search and sort your client cases by urgency.</p></div>
+      </div>
+      <div class="toolbar-top">
+        <label class="search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+          <span class="is-hidden">Search notices</span>
+          <input id="notice-search" type="search" placeholder="Search clients or notices" autocomplete="off">
+        </label>
+        <label>
+          <span class="is-hidden">Sort notices</span>
+          <select class="sort-control" id="notice-sort">
+            <option value="deadline">Nearest deadline</option>
+            <option value="amount">Highest amount</option>
+            <option value="pending">Most documents pending</option>
+          </select>
+        </label>
+      </div>
+      <div class="filter-tabs" role="group" aria-label="Filter by notice status">
+        <button class="filter-tab is-active" type="button" data-status-filter="all" aria-pressed="true">All</button>
+        <button class="filter-tab" type="button" data-status-filter="red" aria-pressed="false">Red</button>
+        <button class="filter-tab" type="button" data-status-filter="amber" aria-pressed="false">Amber</button>
+        <button class="filter-tab" type="button" data-status-filter="green" aria-pressed="false">Green</button>
+      </div>
+    </div>
+    <div class="table-scroll">
+      {% if notices %}
+      <table class="notice-table" id="notice-table">
+        <thead><tr>
+          <th scope="col">Client / notice</th>
+          <th class="amount-heading" scope="col">Amount</th>
+          <th scope="col">Deadline</th>
+          <th scope="col">Documents</th>
+          <th scope="col">Status</th>
+          <th scope="col">Actions</th>
+        </tr></thead>
+        <tbody>
+          {% for notice in notices %}
+          <tr class="notice-row status-{{ notice.status|lower }}"
+              data-notice-row
+              data-status="{{ notice.status|lower }}"
+              data-days="{{ notice.days_left }}"
+              data-deadline="{{ notice.deadline }}"
+              data-pending="{{ notice.pending_docs }}"
+              data-total="{{ notice.total_docs }}"
+              data-amount="{{ notice.amount or '' }}"
+              data-search="{{ (notice.client_name ~ ' ' ~ notice.notice_type ~ ' ' ~ notice.period)|lower }}">
+            <td data-label="Client">
+              <a class="client-name" href="/cases/{{ notice.notice_id }}">{{ notice.client_name }}</a>
+              <span class="notice-meta">{{ notice.notice_type }} · {{ notice.period }}</span>
+            </td>
+            <td class="amount-cell" data-label="Amount"><span class="amount-value" data-amount="{{ notice.amount or '' }}">{{ notice.amount or "—" }}</span></td>
+            <td data-label="Deadline">
+              <span class="deadline-date">{{ notice.deadline }}</span>
+              <span class="days-pill{% if notice.days_left <= 5 %} is-red{% elif notice.days_left <= 15 %} is-amber{% endif %}">
+                {% if notice.days_left < 0 %}Overdue by {{ notice.days_left|abs }} days{% elif notice.days_left == 0 %}Due today{% else %}{{ notice.days_left }} days left{% endif %}
+              </span>
+            </td>
+            <td data-label="Documents">
+              <div class="doc-progress">
+                <div class="progress-track" role="meter" aria-label="Documents received" aria-valuemin="0" aria-valuemax="{{ notice.total_docs if notice.total_docs > 0 else 1 }}" aria-valuenow="{{ notice.total_docs - notice.pending_docs }}">
+                  <div class="progress-fill" data-progress data-received="{{ notice.total_docs - notice.pending_docs }}" data-total="{{ notice.total_docs }}"></div>
+                </div>
+                <span class="progress-copy">{{ notice.pending_docs }} / {{ notice.total_docs }} pending</span>
+              </div>
+            </td>
+            <td data-label="Status">
+              <div class="status-stack">
+                <span class="status-pill"><span class="status-dot" aria-hidden="true"></span>{{ notice.status }}</span>
+                <span class="status-reason">{{ notice.status_reason }}</span>
+              </div>
+            </td>
+            <td data-label="Actions">
+              <div class="row-actions">
+                <a class="button button-primary button-small case-link" href="/cases/{{ notice.notice_id }}">Open case</a>
+                <button class="button button-secondary button-small button-icon copy-action" type="button" data-copy="{{ base_url }}/c/{{ notice.client_token }}" data-copy-toast="Client link copied" aria-label="Copy private link for {{ notice.client_name }}" title="Copy client link">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+                </button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+          <tr class="filtered-empty" id="filtered-empty" hidden><td colspan="6" role="status">No notices match your filters.</td></tr>
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-state">
+        <svg class="empty-illustration" viewBox="0 0 200 150" role="img" aria-label="Illustration of an empty notice folder">
+          <path d="M24 39a9 9 0 0 1 9-9h42l13 14h79a9 9 0 0 1 9 9v61a9 9 0 0 1-9 9H33a9 9 0 0 1-9-9z" fill="#eef2ff" stroke="currentColor" stroke-width="3"/>
+          <path d="M24 60h152l-12 54a10 10 0 0 1-10 8H39a10 10 0 0 1-10-8z" fill="#fff" stroke="currentColor" stroke-width="3"/>
+          <path d="M76 83h48M84 96h32" stroke="#a5b4fc" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="157" cy="39" r="18" fill="#eaf8f0" stroke="#31a56b" stroke-width="3"/>
+          <path d="m149 39 5 5 10-11" stroke="#087443" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <h2>Your notice desk is clear</h2>
+        <p>Once you add a client notice, deadlines and requested documents will appear here.</p>
+        <a class="button button-primary" href="/notices/new">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>+ Add Notice
+        </a>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card-pad section-spaced" id="clients" aria-labelledby="clients-title">
+    <div class="card-heading">
+      <div><h2 id="clients-title">Clients</h2><p>Private portal links for your client businesses.</p></div>
+      <a class="button button-secondary button-small" href="/clients/new">Add client</a>
+    </div>
+    {% if clients %}
+      <div class="client-list">
+        {% for client in clients %}
+        <div class="client-list-row">
+          <div class="client-list-name">{{ client.name }}</div>
+          <div class="client-list-actions">
+            <a class="button button-secondary button-small" href="/c/{{ client.private_link_token }}" target="_blank" rel="noopener">Preview</a>
+            <button class="button button-secondary button-small button-icon copy-action" type="button" data-copy="{{ base_url }}/c/{{ client.private_link_token }}" data-copy-toast="Client link copied" aria-label="Copy private link for {{ client.name }}" title="Copy client link">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted text-small">No clients yet. Add a client to create a private portal link.</p>
+    {% endif %}
+  </section>
+{% endblock %}
+
+{% block dialogs %}
+<dialog class="modal" id="mcp-dialog" aria-labelledby="mcp-title">
+  <div class="modal-content">
+    <div class="modal-heading">
+      <div><p class="eyebrow">Streamable HTTP connector</p><h2 id="mcp-title">Connect Claude (MCP)</h2><p>Use your private NoticeDesk endpoint in a custom connector.</p></div>
+      <button class="icon-button" type="button" data-dialog-close aria-label="Close connector dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="mcp-url"><code>{{ mcp_endpoint }}</code><button class="button button-secondary" type="button" data-copy="{{ mcp_endpoint }}">Copy URL</button></div>
+    <ol class="step-list">
+      <li>Copy the private MCP URL above.</li>
+      <li>Open Claude settings and find connectors.</li>
+      <li>Add a custom connector using Streamable HTTP.</li>
+      <li>Try a sample prompt below to review your notice queue.</li>
+    </ol>
+    <div class="card card-pad modal-prompts">
+      <div class="card-heading"><div><h3>Sample prompts</h3><p>Copy a prompt into your connected assistant.</p></div></div>
+      <div class="prompt-list">
+        <div class="prompt-copy"><p>List my open notices ordered by deadline and highlight urgent cases.</p><button class="button button-secondary button-small" type="button" data-copy="List my open notices ordered by deadline and highlight urgent cases.">Copy</button></div>
+        <div class="prompt-copy"><p>Show the documents still outstanding for my most urgent notice.</p><button class="button button-secondary button-small" type="button" data-copy="Show the documents still outstanding for my most urgent notice.">Copy</button></div>
+        <div class="prompt-copy"><p>Add a note that I have reviewed the latest client document updates.</p><button class="button button-secondary button-small" type="button" data-copy="Add a note that I have reviewed the latest client document updates.">Copy</button></div>
+      </div>
+    </div>
+    <div class="form-actions"><button class="button button-primary" type="button" data-dialog-close>Done</button></div>
+  </div>
+</dialog>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Sign in · NoticeDesk{% endblock %}
+{% block body_class %}login-body{% endblock %}
+{% block page_id %}login{% endblock %}
+{% block shell %}
+  <main class="login-wrap">
+    <section class="login-card">
+      <a class="brand login-brand" href="/login" aria-label="NoticeDesk">
+        <span class="brand-mark">N</span><span class="brand-name">NoticeDesk</span>
+      </a>
+      <p class="eyebrow">CA workspace</p>
+      <h1>Welcome back</h1>
+      <p class="login-intro">Sign in to manage client notices and response deadlines.</p>
+      {% if error %}<p class="server-error" role="alert">{{ error }}</p>{% endif %}
+      <form id="login-form" data-login-form method="post" action="/login">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" name="email" type="email" autocomplete="username" required autofocus placeholder="ca@noticedesk.in">
+        </div>
+        <div class="field login-password-field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password">
+        </div>
+        <p class="form-message" data-form-message aria-live="polite"></p>
+        <button class="button button-primary login-submit" type="submit">Sign in</button>
+      </form>
+      <p class="login-footnote">Private workspace for your accounting practice.</p>
+    </section>
+  </main>
+{% endblock %}

@@ -1,18 +1,20 @@
 import os
+import re
+from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import ValidationError
 from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 from database import SessionLocal
-from models import Attempt, Question, Quiz, generate_slug
-from schemas import QuestionCreate
+from models import ActivityLog, ChecklistItem, Client, Notice, compute_notice_status
 
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
+MCP_SECRET = os.getenv("MCP_SECRET", "nd_secret_demo_2026")
 
 
 def transport_security() -> TransportSecuritySettings:
@@ -24,195 +26,201 @@ def transport_security() -> TransportSecuritySettings:
 
 
 mcp = FastMCP(
-    "TestCraft",
+    "NoticeDesk",
     stateless_http=True,
     json_response=True,
+    streamable_http_path=f"/mcp/{MCP_SECRET}",
     transport_security=transport_security(),
 )
 
 
-def _edit_url(quiz_id: int) -> str:
-    return f"{BASE_URL}/teacher/quiz/{quiz_id}"
+def _client_url(client: Client) -> str:
+    return f"{BASE_URL}/c/{client.private_link_token}"
 
 
-def _student_url(slug: str) -> str:
-    return f"{BASE_URL}/t/{slug}"
+def _case_url(notice_id: int) -> str:
+    return f"{BASE_URL}/cases/{notice_id}"
 
 
-def _validated_question(data: dict[str, Any]) -> QuestionCreate:
+def _parse_deadline(value: str) -> date:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("deadline must use YYYY-MM-DD.")
     try:
-        return QuestionCreate.model_validate(data)
-    except ValidationError as exc:
-        raise ValueError(f"Invalid question: {exc}") from exc
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("deadline must use YYYY-MM-DD.") from exc
+
+
+def _notice_summary(notice: Notice) -> dict[str, Any]:
+    status_data = compute_notice_status(notice.deadline, notice.checklist_items, notice.is_closed)
+    return {
+        "notice_id": notice.id,
+        "client_name": notice.client.name,
+        "notice_type": notice.notice_type,
+        "period": notice.period,
+        "deadline": notice.deadline.isoformat(),
+        **status_data,
+    }
+
+
+def _get_notice(db: Session, notice_id: int) -> Notice:
+    notice = db.get(Notice, notice_id)
+    if notice is None:
+        raise ValueError(f"Notice {notice_id} does not exist.")
+    return notice
 
 
 @mcp.tool()
-def create_quiz(
-    title: str,
-    subject: str,
-    duration_minutes: int,
-    description: str = "",
-    questions: list[dict[str, Any]] | None = None,
+def create_notice(
+    client_name: str,
+    notice_type: str,
+    period: str,
+    issue_summary: str,
+    amount: str,
+    deadline: str,
+    client_explanation: str,
+    required_documents: list[str],
+    client_phone: str = "",
 ) -> dict[str, Any]:
-    """Create a draft quiz and optionally add its questions."""
-    if not title.strip() or not subject.strip():
-        raise ValueError("Title and subject must not be blank.")
-    if duration_minutes < 1 or duration_minutes > 1440:
-        raise ValueError("duration_minutes must be between 1 and 1440.")
-    parsed_questions = [_validated_question(item) for item in (questions or [])]
+    """Create a tax or GST notice and its client document checklist."""
+    for field_name, value in (
+        ("client_name", client_name),
+        ("notice_type", notice_type),
+        ("period", period),
+        ("issue_summary", issue_summary),
+    ):
+        if not value.strip():
+            raise ValueError(f"{field_name} must not be blank.")
+    parsed_deadline = _parse_deadline(deadline)
 
     with SessionLocal() as db:
-        quiz = Quiz(
-            slug=generate_slug(title),
-            title=title.strip(),
-            subject=subject.strip(),
-            description=description or None,
-            duration_minutes=duration_minutes,
-            status="draft",
+        client = db.query(Client).filter(func.lower(Client.name) == client_name.strip().lower()).first()
+        if client is None:
+            client = Client(name=client_name.strip(), phone=client_phone.strip() or None)
+            db.add(client)
+            db.flush()
+        elif client_phone.strip() and not client.phone:
+            client.phone = client_phone.strip()
+
+        notice = Notice(
+            client=client,
+            notice_type=notice_type.strip(),
+            period=period.strip(),
+            issue_summary=issue_summary.strip(),
+            amount=amount.strip() or None,
+            deadline=parsed_deadline,
+            client_explanation=client_explanation.strip(),
+            explanation_approved=False,
         )
-        quiz.questions.extend(
-            Question(
-                order_index=index,
-                prompt=item.prompt,
-                options=item.options,
-                correct_index=item.correct_index,
-                explanation=item.explanation,
-                marks=item.marks,
-            )
-            for index, item in enumerate(parsed_questions)
-        )
-        db.add(quiz)
+        notice.checklist_items = []
+        for description in required_documents:
+            if not description.strip():
+                raise ValueError("Document descriptions must not be blank.")
+            notice.checklist_items.append(ChecklistItem(description=description.strip()))
+        notice.activity_log.append(ActivityLog(actor="Claude (MCP)", action="Created notice via Claude MCP"))
+        db.add(notice)
         db.commit()
-        db.refresh(quiz)
+        db.refresh(notice)
+        status_data = compute_notice_status(notice.deadline, notice.checklist_items, notice.is_closed)
         return {
-            "quiz_id": quiz.id,
-            "slug": quiz.slug,
-            "status": quiz.status,
-            "edit_url": _edit_url(quiz.id),
-            "student_url": _student_url(quiz.slug),
+            "notice_id": notice.id,
+            "client_name": client.name,
+            "computed_status": status_data["status"],
+            "status_reason": status_data["status_reason"],
+            "case_url": _case_url(notice.id),
+            "client_url": _client_url(client),
         }
 
 
 @mcp.tool()
-def add_question(
-    quiz_id: int,
-    prompt: str,
-    options: list[str],
-    correct_index: int,
-    explanation: str = "",
-    marks: int = 1,
+def list_notices(only_open: bool = True) -> list[dict[str, Any]]:
+    """List notices by deadline, with computed urgency and document progress."""
+    with SessionLocal() as db:
+        query = db.query(Notice).join(Client).order_by(Notice.deadline.asc(), Notice.id.asc())
+        if only_open:
+            query = query.filter(Notice.is_closed.is_(False))
+        return [_notice_summary(notice) for notice in query.all()]
+
+
+@mcp.tool()
+def get_notice(notice_id: int) -> dict[str, Any]:
+    """Get full notice details, checklist progress, and recent activity."""
+    with SessionLocal() as db:
+        notice = _get_notice(db, notice_id)
+        return {
+            **_notice_summary(notice),
+            "issue_summary": notice.issue_summary,
+            "amount": notice.amount,
+            "client_explanation": notice.client_explanation,
+            "explanation_approved": notice.explanation_approved,
+            "ca_notes": notice.ca_notes,
+            "is_closed": notice.is_closed,
+            "client_last_opened_at": notice.client.last_opened_at.isoformat()
+            if notice.client.last_opened_at
+            else None,
+            "client_url": _client_url(notice.client),
+            "checklist_items": [
+                {
+                    "item_id": item.id,
+                    "description": item.description,
+                    "status": item.status,
+                    "client_note": item.client_note,
+                    "updated_by": item.updated_by,
+                }
+                for item in notice.checklist_items
+            ],
+            "activity_log": [
+                {
+                    "actor": entry.actor,
+                    "action": entry.action,
+                    "created_at": entry.created_at.isoformat(),
+                }
+                for entry in sorted(notice.activity_log, key=lambda entry: entry.created_at, reverse=True)[:10]
+            ],
+        }
+
+
+@mcp.tool()
+def update_notice(
+    notice_id: int,
+    deadline: str | None = None,
+    ca_notes: str | None = None,
+    add_documents: list[str] | None = None,
+    update_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Append a multiple-choice question to an existing quiz."""
-    item = _validated_question({
-        "prompt": prompt,
-        "options": options,
-        "correct_index": correct_index,
-        "explanation": explanation or None,
-        "marks": marks,
-    })
+    """Update notice details or checklist items, then return its current status."""
+    parsed_deadline = None
+    if deadline is not None:
+        parsed_deadline = _parse_deadline(deadline)
+
     with SessionLocal() as db:
-        quiz = db.get(Quiz, quiz_id)
-        if quiz is None:
-            raise ValueError(f"Quiz {quiz_id} does not exist.")
-        max_order = db.query(func.max(Question.order_index)).filter(Question.quiz_id == quiz_id).scalar()
-        next_order = (max_order if max_order is not None else -1) + 1
-        db.add(Question(
-            quiz_id=quiz_id,
-            order_index=next_order,
-            prompt=item.prompt,
-            options=item.options,
-            correct_index=item.correct_index,
-            explanation=item.explanation,
-            marks=item.marks,
-        ))
+        notice = _get_notice(db, notice_id)
+        if parsed_deadline is not None:
+            notice.deadline = parsed_deadline
+        if ca_notes is not None:
+            notice.ca_notes = ca_notes
+        for description in add_documents or []:
+            if not description.strip():
+                raise ValueError("Document descriptions must not be blank.")
+            notice.checklist_items.append(ChecklistItem(description=description.strip()))
+
+        for update in update_items or []:
+            item_id = update.get("item_id")
+            item = next((candidate for candidate in notice.checklist_items if candidate.id == item_id), None)
+            if item is None:
+                raise ValueError(f"Checklist item {item_id} does not belong to notice {notice_id}.")
+            if "status" in update:
+                if update["status"] not in {"pending", "client_sent", "received"}:
+                    raise ValueError("Checklist status must be pending, client_sent, or received.")
+                item.status = update["status"]
+            if "description" in update:
+                description = update["description"]
+                if not isinstance(description, str) or not description.strip():
+                    raise ValueError("Document descriptions must not be blank.")
+                item.description = description.strip()
+            item.updated_by = "Claude (MCP)"
+
+        notice.activity_log.append(ActivityLog(actor="Claude (MCP)", action="Updated notice via Claude MCP"))
         db.commit()
-        count = db.query(Question).filter(Question.quiz_id == quiz_id).count()
-        return {"quiz_id": quiz_id, "question_count": count, "edit_url": _edit_url(quiz_id)}
-
-
-@mcp.tool()
-def update_quiz_status(quiz_id: int, status: str) -> dict[str, Any]:
-    """Set a quiz to draft or published."""
-    if status not in {"draft", "published"}:
-        raise ValueError("status must be 'draft' or 'published'.")
-    with SessionLocal() as db:
-        quiz = db.get(Quiz, quiz_id)
-        if quiz is None:
-            raise ValueError(f"Quiz {quiz_id} does not exist.")
-        quiz.status = status
-        db.commit()
-        return {
-            "quiz_id": quiz.id,
-            "status": quiz.status,
-            "student_url": _student_url(quiz.slug),
-        }
-
-
-@mcp.tool()
-def list_quizzes() -> list[dict[str, Any]]:
-    """List quizzes with question and attempt counts."""
-    with SessionLocal() as db:
-        quizzes = db.query(Quiz).order_by(Quiz.created_at.desc(), Quiz.id.desc()).all()
-        return [
-            {
-                "id": quiz.id,
-                "slug": quiz.slug,
-                "title": quiz.title,
-                "subject": quiz.subject,
-                "status": quiz.status,
-                "question_count": len(quiz.questions),
-                "attempt_count": len(quiz.attempts),
-                "edit_url": _edit_url(quiz.id),
-            }
-            for quiz in quizzes
-        ]
-
-
-@mcp.tool()
-def get_quiz_results(quiz_id: int) -> dict[str, Any]:
-    """Return quiz performance, leaderboard, and accuracy by question."""
-    with SessionLocal() as db:
-        quiz = db.get(Quiz, quiz_id)
-        if quiz is None:
-            raise ValueError(f"Quiz {quiz_id} does not exist.")
-        attempts = (
-            db.query(Attempt)
-            .filter(Attempt.quiz_id == quiz_id)
-            .order_by(Attempt.score.desc(), Attempt.time_taken_seconds.asc(), Attempt.submitted_at.asc())
-            .all()
-        )
-        average_score = sum(attempt.score for attempt in attempts) / len(attempts) if attempts else 0.0
-        leaderboard = [
-            {
-                "rank": rank,
-                "student_name": attempt.student_name,
-                "score": attempt.score,
-                "total_marks": attempt.total_marks,
-                "percentage": round(attempt.score / attempt.total_marks * 100, 2) if attempt.total_marks else 0.0,
-                "time_taken_seconds": attempt.time_taken_seconds,
-                "submitted_at": attempt.submitted_at.isoformat(),
-            }
-            for rank, attempt in enumerate(attempts, start=1)
-        ]
-        accuracy = []
-        for question in quiz.questions:
-            correct_count = sum(
-                attempt.answers.get(str(question.id)) == question.correct_index
-                for attempt in attempts
-            )
-            accuracy.append({
-                "question_id": question.id,
-                "prompt": question.prompt,
-                "accuracy_percentage": round(correct_count / len(attempts) * 100, 2) if attempts else 0.0,
-            })
-        return {
-            "quiz_id": quiz.id,
-            "title": quiz.title,
-            "subject": quiz.subject,
-            "status": quiz.status,
-            "question_count": len(quiz.questions),
-            "attempt_count": len(attempts),
-            "average_score": round(average_score, 2),
-            "leaderboard": leaderboard,
-            "question_accuracy": accuracy,
-        }
+        db.refresh(notice)
+        return _notice_summary(notice)

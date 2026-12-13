@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Add client · NoticeDesk{% endblock %}
+{% block page_id %}clients{% endblock %}
+{% block eyebrow %}Client directory{% endblock %}
+{% block page_title %}Add a client{% endblock %}
+{% block page_description %}Create a private link where your client can review notices and share document updates.{% endblock %}
+{% block page_actions %}
+  <a class="button button-secondary" href="/#clients">Back to dashboard</a>
+{% endblock %}
+
+{% block content %}
+  <div class="form-layout">
+    <form class="card form-card" id="client-create-form" data-client-create-form method="post" action="/api/clients">
+      <section class="form-section">
+        <h2>Business details</h2>
+        <p class="form-section-help">Use the client’s business or entity name as it appears in your records.</p>
+        <div class="field-grid">
+          <div class="field">
+            <label for="client-name">Business name</label>
+            <input id="client-name" name="name" type="text" maxlength="200" required autocomplete="organization" placeholder="Vijaya Agro Traders">
+            <p class="field-hint">This name will appear in the client’s private portal.</p>
+          </div>
+          <div class="field">
+            <label for="client-phone">Phone <span class="muted">(optional)</span></label>
+            <input id="client-phone" name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+91 90000 00000">
+            <p class="field-hint">Phone details are kept in your CA workspace.</p>
+          </div>
+        </div>
+        <p class="validation-message" data-validation-for="name"></p>
+      </section>
+      <div class="form-actions">
+        <a class="button button-secondary" href="/">Cancel</a>
+        <button class="button button-primary" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create client
+        </button>
+      </div>
+      <p class="form-message" data-form-message aria-live="polite"></p>
+      <div class="form-message is-hidden" data-client-result aria-live="polite"></div>
+    </form>
+  </div>
+{% endblock %}

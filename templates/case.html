@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}{{ notice.notice_type }} · {{ notice.client_name }} · NoticeDesk{% endblock %}
+{% block page_id %}case{% endblock %}
+{% block eyebrow %}Notice case{% endblock %}
+{% block page_title %}{{ notice.notice_type }}{% endblock %}
+{% block page_description %}{{ notice.client_name }} <span class="breadcrumb-separator">·</span> {{ notice.period }}{% endblock %}
+{% block page_actions %}
+  <span class="status-pill status-pill--{{ notice.status|lower }}"><span class="status-dot" aria-hidden="true"></span>{{ notice.status }}</span>
+{% endblock %}
+
+{% block content %}
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/">Dashboard</a><span class="breadcrumb-separator" aria-hidden="true">/</span>
+    <a href="/#clients">{{ notice.client_name }}</a><span class="breadcrumb-separator" aria-hidden="true">/</span>
+    <span aria-current="page">{{ notice.notice_type }}</span>
+  </nav>
+
+  <div class="deadline-card case-deadline-wrap">
+    <div>
+      <span class="eyebrow-inline">Response deadline</span>
+      <div class="deadline-count">
+        {% if notice.days_left < 0 %}Overdue by {{ notice.days_left|abs }} days
+        {% elif notice.days_left == 0 %}Due today
+        {% else %}{{ notice.days_left }} days left{% endif %}
+      </div>
+      <div class="deadline-sub">{{ notice.deadline }} <span aria-hidden="true">·</span> {{ notice.status_reason }}</div>
+    </div>
+    <span class="deadline-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-12 4h3m-3 3h6"/></svg></span>
+  </div>
+
+  <div class="case-layout">
+    <div class="case-main-column">
+      <section class="card card-pad" aria-labelledby="summary-title">
+        <div class="card-heading"><div><h2 id="summary-title">Notice summary</h2><p>Key details recorded for this notice.</p></div></div>
+        <div class="case-summary-grid">
+          <div class="summary-item"><span class="summary-label">Notice type</span><span class="summary-value">{{ notice.notice_type }}</span></div>
+          <div class="summary-item"><span class="summary-label">Tax period</span><span class="summary-value">{{ notice.period }}</span></div>
+          <div class="summary-item"><span class="summary-label">Amount</span><span class="summary-value amount-value" data-amount="{{ notice.amount or '' }}">{{ notice.amount or "Not specified" }}</span></div>
+          <div class="summary-item"><span class="summary-label">Client</span><span class="summary-value">{{ notice.client_name }}</span></div>
+          <div class="summary-item summary-item--wide"><span class="summary-label">Issue summary</span><span class="summary-value">{{ notice.issue_summary }}</span></div>
+        </div>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="explanation-title">
+        <div class="card-heading">
+          <div><h2 id="explanation-title">Client explanation</h2><p>This plain-language note stays private until you approve it.</p></div>
+          {% if notice.explanation_approved %}
+          <span class="status-pill status-pill--green">Approved</span>
+          {% else %}
+          <span class="status-pill status-pill--amber">Not yet approved</span>
+          {% endif %}
+        </div>
+        <form id="explanation-form" data-explanation-form>
+          <label class="field-label" for="client-explanation">Explanation for the client</label>
+          <textarea class="textarea explanation-text" id="client-explanation" name="client_explanation" maxlength="10000" placeholder="Write a short, clear update in everyday language.">{{ notice.client_explanation }}</textarea>
+          <p class="form-message" data-form-message aria-live="polite"></p>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              Save &amp; approve for client
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="checklist-title">
+        <div class="card-heading">
+          <div><h2 id="checklist-title">Document checklist</h2><p>Track each document requested from the client.</p></div>
+          <a class="button button-secondary button-small" href="#add-document">+ Add item</a>
+        </div>
+        {% if checklist_items %}
+        <div class="checklist-list">
+          {% for item in checklist_items %}
+          <article class="checklist-item" data-checklist-item="{{ item.id }}">
+            <div class="checklist-item-head">
+              <h3 class="checklist-item-name">{{ item.description }}</h3>
+              <span class="item-status-pill item-status--{{ item.status|replace('_', '-') }}">{{ item.status|replace('_', ' ') }}</span>
+            </div>
+            {% if item.client_note %}
+            <p class="checklist-note"><strong>Client note:</strong> {{ item.client_note }}</p>
+            {% else %}
+            <p class="checklist-note">No note from the client yet.</p>
+            {% endif %}
+            <form class="checklist-form" data-checklist-form>
+              <label class="is-hidden" for="item-status-{{ item.id }}">Document status</label>
+              <select class="status-select" id="item-status-{{ item.id }}" name="status">
+                <option value="pending"{% if item.status == 'pending' %} selected{% endif %}>Pending</option>
+                <option value="client_sent"{% if item.status == 'client_sent' %} selected{% endif %}>Client says sent</option>
+                <option value="received"{% if item.status == 'received' %} selected{% endif %}>Received</option>
+              </select>
+              <input type="hidden" name="client_note" value="{{ item.client_note }}">
+              <button class="button button-secondary button-small" type="submit">Save status</button>
+            </form>
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-message">No documents have been added to this checklist yet.</p>
+        {% endif %}
+        <form class="checklist-form" id="add-document" data-add-document-form>
+          <label class="is-hidden" for="new-document">Add a document item</label>
+          <input class="input" id="new-document" name="description" maxlength="500" required placeholder="e.g. Purchase ledger for the period">
+          <button class="button button-primary button-small" type="submit">Add document</button>
+        </form>
+        <p class="form-message" data-document-message aria-live="polite"></p>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="activity-title">
+        <div class="card-heading"><div><h2 id="activity-title">Activity timeline</h2><p>Updates recorded on this case.</p></div></div>
+        {% if activity_log %}
+        <ol class="timeline">
+          {% for entry in activity_log %}
+          <li class="timeline-item">
+            {% if 'Claude' in entry.actor %}
+            <span class="actor-badge actor-badge--claude">{{ entry.actor }}</span>
+            {% elif entry.actor == 'Client' %}
+            <span class="actor-badge actor-badge--client">{{ entry.actor }}</span>
+            {% else %}
+            <span class="actor-badge">{{ entry.actor }}</span>
+            {% endif %}
+            <p class="timeline-action">{{ entry.action }}</p>
+            <time class="timeline-time" datetime="{{ entry.created_at.isoformat() }}">{{ entry.created_at.strftime("%d %b %Y, %I:%M %p") }}</time>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <p class="muted text-small">No activity has been recorded yet.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <aside class="case-side-column" aria-label="Client and case settings">
+      <section class="card card-pad" aria-labelledby="client-info-title">
+        <div class="card-heading"><div><h2 id="client-info-title">Client information</h2><p>{{ notice.client_name }}</p></div></div>
+        <span class="summary-label">Private client link</span>
+        <a class="client-link-text" href="{{ client_url }}">{{ client_url }}</a>
+        <p class="muted text-small">
+          {% if client_last_opened_at %}Last opened {{ client_last_opened_at }}{% else %}Client hasn’t opened the portal yet{% endif %}
+        </p>
+        <div class="client-info-actions">
+          <button class="button button-secondary button-small" type="button" data-copy="{{ client_url }}" data-copy-toast="Client link copied">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>Copy link
+          </button>
+          <a class="button button-secondary button-small" href="{{ client_url }}" target="_blank" rel="noopener">Preview client page</a>
+        </div>
+      </section>
+
+      <form class="card card-pad" id="case-form" data-case-form data-dirty-track>
+        <div class="card-heading"><div><h2>Case settings</h2><p>Changes apply to this notice only.</p></div></div>
+        <div class="field-grid">
+          <div class="field">
+            <label for="case-deadline">Deadline</label>
+            <input id="case-deadline" name="deadline" type="date" required value="{{ notice.deadline }}">
+          </div>
+          <div class="field">
+            <label for="case-amount">Amount</label>
+            <input id="case-amount" name="amount" maxlength="100" value="{{ notice.amount or '' }}" placeholder="₹1,48,500">
+          </div>
+          <div class="field">
+            <label for="case-notes">CA notes</label>
+            <textarea id="case-notes" name="ca_notes" maxlength="10000" placeholder="Internal notes for your team.">{{ notice.ca_notes }}</textarea>
+          </div>
+          <div class="field">
+            <label for="case-status">Case status</label>
+            <select class="status-select" id="case-status" name="is_closed">
+              <option value="false"{% if not notice.is_closed %} selected{% endif %}>Open</option>
+              <option value="true"{% if notice.is_closed %} selected{% endif %}>Closed</option>
+            </select>
+          </div>
+        </div>
+        <p class="form-message" data-form-message aria-live="polite"></p>
+        <button class="button button-primary" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>Save case settings
+        </button>
+      </form>
+    </aside>
+  </div>
+
+  <div class="sticky-save" data-sticky-save aria-hidden="true">
+    <span class="sticky-save-copy">You have unsaved case changes.</span>
+    <button class="button button-primary button-small" type="submit" form="case-form">Save changes</button>
+  </div>
+{% endblock %}

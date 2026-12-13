@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Add notice · NoticeDesk{% endblock %}
+{% block page_id %}notices{% endblock %}
+{% block eyebrow %}New case{% endblock %}
+{% block page_title %}Add a notice{% endblock %}
+{% block page_description %}Record the notice details, set the response deadline, and prepare a client document checklist.{% endblock %}
+{% block page_actions %}
+  <a class="button button-secondary" href="/">Back to dashboard</a>
+{% endblock %}
+
+{% block content %}
+  <div class="form-layout">
+    {% if not clients %}
+    <section class="card card-pad">
+      <h2>No clients yet</h2>
+      <p class="muted">Create a client before adding a notice.</p>
+      <a class="button button-primary" href="/clients/new">Add client</a>
+    </section>
+    {% else %}
+    <form class="card form-card" id="notice-create-form" data-notice-create-form method="post" action="/api/notices">
+      <section class="form-section">
+        <h2>Notice details</h2>
+        <p class="form-section-help">Enter the reference and a short summary of the issue.</p>
+        <div class="field-grid">
+          <div class="field">
+            <label for="notice-client">Client</label>
+            <select id="notice-client" name="client_id" required>
+              <option value="">Choose a client</option>
+              {% for client in clients %}<option value="{{ client.id }}">{{ client.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field-grid field-grid--two">
+            <div class="field">
+              <label for="notice-type">Notice type</label>
+              <input id="notice-type" name="notice_type" type="text" maxlength="100" required placeholder="GST DRC-01">
+            </div>
+            <div class="field">
+              <label for="notice-period">Period</label>
+              <input id="notice-period" name="period" type="text" maxlength="100" required placeholder="FY 2024-25 / Q3">
+            </div>
+          </div>
+          <div class="field">
+            <label for="notice-summary">Issue summary</label>
+            <textarea id="notice-summary" name="issue_summary" maxlength="10000" required placeholder="Briefly describe the issue raised in the notice."></textarea>
+            <p class="field-hint">Use a concise internal summary. You can add a client-friendly explanation after creating the case.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2>Deadline and amount</h2>
+        <p class="form-section-help">Set the date by which the response is due.</p>
+        <div class="field-grid field-grid--two">
+          <div class="field">
+            <label for="notice-deadline">Response deadline</label>
+            <input id="notice-deadline" name="deadline" type="date" required>
+          </div>
+          <div class="field">
+            <label for="notice-amount">Amount <span class="muted">(optional)</span></label>
+            <input id="notice-amount" name="amount" type="text" maxlength="100" placeholder="₹1,48,500">
+            <p class="field-hint">Indian number grouping is supported, e.g. ₹1,48,500.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2>Documents needed</h2>
+        <p class="form-section-help">Add each document as a separate checklist item. No file uploads are collected here.</p>
+        <div class="notice-document-list" id="notice-documents">
+          <div class="document-input-row">
+            <input class="input" type="text" name="required_documents" maxlength="500" placeholder="GSTR-1 and GSTR-3B for the period">
+            <button class="button button-secondary button-icon" type="button" data-remove-document aria-label="Remove document row" title="Remove row">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button class="button button-quiet button-small" type="button" data-add-document>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add another document
+        </button>
+      </section>
+
+      <section class="form-section">
+        <h2>Client explanation <span class="muted">(optional)</span></h2>
+        <p class="form-section-help">This remains hidden from the client until you approve it on the case page.</p>
+        <div class="field">
+          <label for="notice-explanation">Plain-language explanation</label>
+          <textarea id="notice-explanation" name="client_explanation" maxlength="10000" placeholder="Add a draft explanation for your client."></textarea>
+        </div>
+        <div class="field notice-notes-field">
+          <label for="notice-ca-notes">CA notes <span class="muted">(optional)</span></label>
+          <textarea id="notice-ca-notes" name="ca_notes" maxlength="10000" placeholder="Internal notes for your practice."></textarea>
+        </div>
+      </section>
+      <p class="form-message" data-form-message aria-live="polite"></p>
+      <div class="form-actions">
+        <a class="button button-secondary" href="/">Cancel</a>
+        <button class="button button-primary" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>Create notice
+        </button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+{% endblock %}
