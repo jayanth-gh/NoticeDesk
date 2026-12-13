@@ -31,13 +31,27 @@ from schemas import (
 )
 
 
-BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
+BASE_URL = os.getenv("BASE_URL", "").strip().rstrip("/")
 BASE_DIR = Path(__file__).resolve().parent
 CA_EMAIL = os.getenv("CA_EMAIL", "ca@noticedesk.in").strip()
 CA_PASSWORD = os.getenv("CA_PASSWORD", "noticedesk2026")
 SESSION_COOKIE = "noticedesk_session"
 SESSION_MAX_AGE = 12 * 60 * 60
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def _base_url_for_request(request: Request) -> str:
+    configured_url = BASE_URL
+    if configured_url and "localhost" not in configured_url.casefold() and "127.0.0.1" not in configured_url:
+        return configured_url
+
+    forwarded_host = request.headers.get("x-forwarded-host")
+    host = (forwarded_host or request.headers.get("host") or request.url.netloc).split(",", 1)[0].strip()
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    scheme = (forwarded_proto or request.url.scheme).split(",", 1)[0].strip().casefold()
+    if scheme not in {"http", "https"}:
+        scheme = request.url.scheme
+    return f"{scheme}://{host}".rstrip("/")
 
 
 def _session_signature(payload: str) -> str:
@@ -302,6 +316,7 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def dashboard(request: Request, db: Session = Depends(get_db)):
+    base_url = _base_url_for_request(request)
     notices = (
         db.query(Notice)
         .options(joinedload(Notice.client), joinedload(Notice.checklist_items))
@@ -322,8 +337,8 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             "urgent_notice_count": sum(item["status"] == "RED" for item in open_notices),
             "pending_document_count": sum(item["pending_docs"] for item in open_notices),
             "clients": clients,
-            "base_url": BASE_URL,
-            "mcp_endpoint": f"{BASE_URL}/mcp/{MCP_SECRET}",
+            "base_url": base_url,
+            "mcp_endpoint": f"{base_url}/mcp/{MCP_SECRET}",
         },
     )
 
@@ -331,6 +346,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 @app.get("/cases/{notice_id}", response_class=HTMLResponse, include_in_schema=False)
 def case_page(request: Request, notice_id: int, db: Session = Depends(get_db)):
     notice = _get_notice(db, notice_id)
+    base_url = _base_url_for_request(request)
     return TEMPLATES.TemplateResponse(
         request=request,
         name="case.html",
@@ -338,7 +354,7 @@ def case_page(request: Request, notice_id: int, db: Session = Depends(get_db)):
             "notice": _notice_summary(notice),
             "checklist_items": notice.checklist_items,
             "activity_log": sorted(notice.activity_log, key=lambda entry: entry.created_at)[-50:],
-            "client_url": f"{BASE_URL}/c/{notice.client.private_link_token}",
+            "client_url": f"{base_url}/c/{notice.client.private_link_token}",
             "client_last_opened_at": (
                 notice.client.last_opened_at.strftime("%d %b %Y, %I:%M %p")
                 if notice.client.last_opened_at
@@ -360,14 +376,15 @@ def new_notice_page(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/api/clients")
-def list_clients(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_clients(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     clients = db.query(Client).order_by(Client.name.asc()).all()
+    base_url = _base_url_for_request(request)
     return [
         {
             "id": client.id,
             "name": client.name,
             "phone": client.phone,
-            "client_url": f"{BASE_URL}/c/{client.private_link_token}",
+            "client_url": f"{base_url}/c/{client.private_link_token}",
             "created_at": client.created_at.isoformat(),
         }
         for client in clients
@@ -375,7 +392,7 @@ def list_clients(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 
 @app.post("/api/clients", status_code=status.HTTP_201_CREATED)
-def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_client(request: Request, payload: ClientCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
     client = Client(name=payload.name, phone=payload.phone.strip() if payload.phone else None)
     db.add(client)
     try:
@@ -384,12 +401,13 @@ def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> dict[
         db.rollback()
         raise HTTPException(status_code=409, detail="A client with this name already exists.") from exc
     db.refresh(client)
+    base_url = _base_url_for_request(request)
     return {
         "id": client.id,
         "name": client.name,
         "phone": client.phone,
         "private_link_token": client.private_link_token,
-        "client_url": f"{BASE_URL}/c/{client.private_link_token}",
+        "client_url": f"{base_url}/c/{client.private_link_token}",
     }
 
 
