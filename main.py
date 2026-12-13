@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from database import Base, engine, get_db
+from formatting import client_display_text, inr, normalize_currency
 from mcp_server import MCP_SECRET, mcp
 from models import ActivityLog, ChecklistItem, Client, Notice, compute_notice_status
 from schemas import (
@@ -38,6 +39,8 @@ CA_PASSWORD = os.getenv("CA_PASSWORD", "noticedesk2026")
 SESSION_COOKIE = "noticedesk_session"
 SESSION_MAX_AGE = 12 * 60 * 60
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES.env.filters["inr"] = inr
+TEMPLATES.env.filters["currency_text"] = normalize_currency
 
 
 def _base_url_for_request(request: Request) -> str:
@@ -99,12 +102,12 @@ def _notice_summary(notice: Notice) -> dict[str, Any]:
         "client_token": notice.client.private_link_token,
         "notice_type": notice.notice_type,
         "period": notice.period,
-        "issue_summary": notice.issue_summary,
-        "amount": notice.amount,
+        "issue_summary": normalize_currency(notice.issue_summary),
+        "amount": inr(notice.amount),
         "deadline": notice.deadline.isoformat(),
-        "client_explanation": notice.client_explanation,
+        "client_explanation": normalize_currency(notice.client_explanation),
         "explanation_approved": notice.explanation_approved,
-        "ca_notes": notice.ca_notes,
+        "ca_notes": normalize_currency(notice.ca_notes),
         "is_closed": notice.is_closed,
         "created_at": notice.created_at.isoformat(),
         **_status_for(notice),
@@ -454,16 +457,16 @@ def create_notice(payload: NoticeCreate, db: Session = Depends(get_db)) -> dict[
         client=client,
         notice_type=payload.notice_type.strip(),
         period=payload.period.strip(),
-        issue_summary=payload.issue_summary.strip(),
-        amount=payload.amount.strip() if payload.amount else None,
+        issue_summary=normalize_currency(payload.issue_summary.strip()),
+        amount=inr(payload.amount) if payload.amount and payload.amount.strip() else None,
         deadline=payload.deadline,
-        client_explanation=payload.client_explanation,
-        ca_notes=payload.ca_notes,
+        client_explanation=normalize_currency(payload.client_explanation),
+        ca_notes=normalize_currency(payload.ca_notes),
     )
     for description in payload.required_documents:
         if not description.strip():
             raise HTTPException(status_code=422, detail="Document descriptions must not be blank.")
-        notice.checklist_items.append(ChecklistItem(description=description.strip()))
+        notice.checklist_items.append(ChecklistItem(description=normalize_currency(description.strip())))
     db.add(notice)
     db.flush()
     _activity(db, notice.id, "CA", "Created notice")
@@ -479,8 +482,13 @@ def update_notice(notice_id: int, payload: NoticeUpdate, db: Session = Depends(g
     if not changes:
         raise HTTPException(status_code=422, detail="At least one notice field must be provided.")
     for field, value in changes.items():
-        if value is not None or field == "amount":
-            setattr(notice, field, value)
+        if value is None and field != "amount":
+            continue
+        if field == "amount":
+            value = inr(value) if value and value.strip() else None
+        elif isinstance(value, str):
+            value = normalize_currency(value)
+        setattr(notice, field, value)
     _activity(db, notice.id, "CA", "Updated notice details")
     db.commit()
     return _notice_summary(_get_notice(db, notice.id))
@@ -493,9 +501,10 @@ def add_checklist_item(
     notice = db.get(Notice, notice_id)
     if notice is None:
         raise HTTPException(status_code=404, detail="Notice not found.")
-    item = ChecklistItem(notice_id=notice_id, description=payload.description)
+    description = normalize_currency(payload.description.strip())
+    item = ChecklistItem(notice_id=notice_id, description=description)
     db.add(item)
-    _activity(db, notice_id, "CA", f"Added document: {payload.description}")
+    _activity(db, notice_id, "CA", f"Added document: {description}")
     db.commit()
     db.refresh(item)
     return {
@@ -520,6 +529,8 @@ def update_checklist_item(
         raise HTTPException(status_code=422, detail="At least one checklist field must be provided.")
     for field, value in changes.items():
         if value is not None:
+            if isinstance(value, str):
+                value = normalize_currency(value)
             setattr(item, field, value)
     item.updated_by = "CA"
     _activity(db, item.notice_id, "CA", f"Updated document: {item.description} ({item.status})")
@@ -580,18 +591,21 @@ def get_public_notices(token: str, db: Session = Depends(get_db)) -> list[dict[s
             "id": notice.id,
             "notice_type": notice.notice_type,
             "period": notice.period,
-            "issue_summary": notice.issue_summary,
-            "amount": notice.amount,
+            "issue_summary": client_display_text(notice.issue_summary),
+            "amount": inr(notice.amount),
             "deadline": notice.deadline.isoformat(),
-            "client_explanation": notice.client_explanation if notice.explanation_approved else None,
+            "notice_date": notice.created_at.date().isoformat(),
+            "client_explanation": (
+                client_display_text(notice.client_explanation) if notice.explanation_approved else None
+            ),
             "explanation_approved": notice.explanation_approved,
             **_status_for(notice),
             "checklist_items": [
                 {
                     "id": item.id,
-                    "description": item.description,
+                    "description": normalize_currency(item.description),
                     "status": item.status,
-                    "client_note": item.client_note,
+                    "client_note": normalize_currency(item.client_note),
                 }
                 for item in notice.checklist_items
             ],
@@ -615,7 +629,7 @@ def client_update_item(
     if notice is None or notice.client_id != client.id:
         raise HTTPException(status_code=404, detail="Checklist item not found.")
     item.status = payload.status
-    item.client_note = payload.client_note.strip()
+    item.client_note = normalize_currency(payload.client_note.strip())
     item.updated_by = "Client"
     _activity(db, notice.id, "Client", f"Marked document sent: {item.description}")
     db.commit()

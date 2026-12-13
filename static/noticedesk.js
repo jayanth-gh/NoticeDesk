@@ -599,11 +599,15 @@
     return Math.round((due - today) / 86400000);
   }
 
-  function formatDate(dateString) {
+  function formatDateWithWeekday(dateString) {
     const parts = String(dateString || "").split("-").map(Number);
     if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return String(dateString || "");
-    return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" })
-      .format(new Date(parts[0], parts[1] - 1, parts[2]));
+    return new Intl.DateTimeFormat("en-IN", {
+      weekday: "long",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(parts[0], parts[1] - 1, parts[2]));
   }
 
   function textElement(tag, className, value) {
@@ -615,148 +619,173 @@
 
   function createClientDocument(notice, item) {
     const article = textElement("article", "client-document");
+    article.dataset.itemStatus = item.status;
+    article.dataset.noticeId = String(notice.id);
+    article.classList.toggle("client-document--pending", item.status === "pending");
     article.classList.toggle("client-document--sent", item.status === "client_sent");
     article.classList.toggle("client-document--received", item.status === "received");
-    const heading = textElement("div", "client-document-title");
-    heading.append(textElement("span", "", item.description));
-    if (item.status === "received") {
-      heading.append(textElement("span", "client-document-status", "✓ Received"));
-      article.append(heading);
-      if (item.client_note) article.append(textElement("p", "client-document-note", `Your note: ${item.client_note}`));
-      return article;
-    }
-    if (item.status === "client_sent") {
-      heading.append(textElement("span", "client-document-status client-document-status--sent", "✓ Marked sent"));
-    }
+
+    const heading = textElement("div", "client-document-heading");
+    heading.append(textElement("p", "client-document-description", item.description));
+    const statusLabels = {
+      pending: "Needed",
+      client_sent: "✓ You marked as sent",
+      received: "✓ Received by your CA",
+    };
+    const statusClass = item.status === "received"
+      ? "client-document-status-chip--received"
+      : item.status === "client_sent" ? "client-document-status-chip--sent" : "client-document-status-chip--pending";
+    heading.append(textElement("span", `client-document-status-chip ${statusClass}`, statusLabels[item.status] || "Needed"));
     article.append(heading);
-    if (item.client_note) article.append(textElement("p", "client-document-note", `Your note: ${item.client_note}`));
+
+    if (item.client_note) {
+      article.append(textElement("p", "client-document-note", `Your note: ${item.client_note}`));
+    }
+    if (item.status === "received") return article;
+
     const form = document.createElement("form");
     form.className = "client-document-form";
     form.dataset.clientItem = String(item.id);
-    const label = textElement("label", "is-hidden", "Optional note for your CA");
+    form.dataset.noticeId = String(notice.id);
+
+    const label = textElement("label", "", "Optional short note for your CA");
     label.htmlFor = `client-note-${item.id}`;
     const input = document.createElement("input");
     input.id = label.htmlFor;
     input.name = "client_note";
     input.type = "text";
     input.maxLength = 500;
-    input.placeholder = "Optional note for your CA";
+    input.placeholder = "For example, sent by email today";
     input.value = item.client_note || "";
+
     const button = document.createElement("button");
     button.className = "button button-primary";
     button.type = "submit";
-    button.textContent = item.status === "client_sent" ? "Update sent details" : "I've sent it";
+    button.textContent = item.status === "client_sent" ? "Update note" : "I've sent it";
     form.append(label, input, button);
     article.append(form);
     return article;
   }
 
-  function createClientNotice(notice, token) {
-    const card = textElement("article", "card client-notice");
-    const header = textElement("header", "client-notice-head");
-    const topline = textElement("div", "client-notice-topline");
-    topline.append(textElement("h2", "", notice.notice_type));
-    const status = textElement("span", `status-pill status-pill--${String(notice.status || "green").toLowerCase()}`);
-    const dot = textElement("span", "status-dot");
-    dot.setAttribute("aria-hidden", "true");
-    status.append(dot, document.createTextNode(notice.status || "GREEN"));
-    topline.append(status);
-    header.append(topline, textElement("p", "", notice.period));
-    const meta = textElement("div", "client-meta-grid");
-    [
-      ["Amount", formatAmount(notice.amount || "Not specified")],
-      ["Reply deadline", formatDate(notice.deadline)],
-    ].forEach(([label, value]) => {
-      const item = textElement("div", "");
-      item.append(textElement("span", "client-meta-label", label), textElement("span", "client-meta-value", value));
-      meta.append(item);
-    });
-    header.append(meta);
-    card.append(header);
-
+  function createClientNotice(notice) {
+    const cards = document.createDocumentFragment();
+    const noticeId = String(notice.id);
+    const items = Array.isArray(notice.checklist_items) ? [...notice.checklist_items] : [];
     const daysLeft = localDaysLeft(notice.deadline);
     const countdown = notice.status === "CLOSED"
       ? "This case is closed"
-      : daysLeft === null ? notice.status_reason || "Deadline details unavailable"
-        : daysLeft < 0 ? `Overdue by ${Math.abs(daysLeft)} days`
-          : daysLeft === 0 ? "Due today" : `${daysLeft} days left`;
-    const deadline = textElement("section", "client-deadline");
-    const deadlineCopy = textElement("div", "");
-    deadlineCopy.append(
-      textElement("p", "eyebrow-inline", "Response deadline"),
+      : daysLeft === null ? "Deadline details unavailable"
+        : daysLeft < 0 ? `Overdue by ${Math.abs(daysLeft)} ${Math.abs(daysLeft) === 1 ? "day" : "days"}`
+          : daysLeft === 0 ? "Due today"
+            : `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left`;
+    const urgencyClass = notice.status === "CLOSED" || daysLeft === null || daysLeft > 15
+      ? "client-deadline--calm"
+      : daysLeft <= 5 ? "client-deadline--red" : "client-deadline--amber";
+
+    const deadline = textElement("section", `card client-deadline-card ${urgencyClass}`);
+    deadline.dataset.noticeId = noticeId;
+    deadline.append(
+      textElement("p", "client-card-eyebrow", "Response deadline"),
       textElement("p", "client-deadline-count", countdown),
-      textElement("p", "client-deadline-date", notice.status_reason || formatDate(notice.deadline)),
+      textElement("p", "client-deadline-date", `Reply due by ${formatDateWithWeekday(notice.deadline)}`),
+      textElement("p", "client-deadline-reason", notice.status_reason || ""),
     );
-    deadline.append(deadlineCopy);
-    const icon = textElement("span", "deadline-icon");
-    icon.setAttribute("aria-hidden", "true");
-    icon.textContent = "↗";
-    deadline.append(icon);
-    card.append(deadline);
+    cards.append(deadline);
 
-    const items = Array.isArray(notice.checklist_items) ? notice.checklist_items : [];
-    const completed = items.filter((item) => item.status !== "pending").length;
-    const percent = items.length ? Math.round(completed / items.length * 100) : 100;
-    const progress = textElement("section", "client-progress");
-    const progressCopy = textElement("div", "client-progress-copy");
-    progressCopy.append(
-      textElement("div", "client-progress-label", `${completed} of ${items.length} documents sent or received`),
-      textElement("div", "progress-track"),
+    const completed = items.filter((item) => item.status === "received").length;
+    const stillNeeded = Math.max(0, items.length - completed);
+    const percent = items.length ? Math.round(completed / items.length * 100) : 0;
+    const progress = textElement("section", "card client-progress-card");
+    progress.dataset.noticeId = noticeId;
+    progress.append(textElement(
+      "p",
+      "client-progress-label",
+      items.length
+        ? `${completed} of ${items.length} documents done · ${stillNeeded} still needed`
+        : "No documents requested yet",
+    ));
+    const progressTrack = textElement("div", "client-progress-track");
+    progressTrack.setAttribute("role", "progressbar");
+    progressTrack.setAttribute("aria-label", "Documents received");
+    progressTrack.setAttribute("aria-valuemin", "0");
+    progressTrack.setAttribute("aria-valuemax", String(items.length || 1));
+    progressTrack.setAttribute("aria-valuenow", String(completed));
+    const progressFill = textElement("div", "client-progress-fill");
+    progressFill.style.width = `${percent}%`;
+    progressTrack.append(progressFill);
+    progress.append(progressTrack);
+    cards.append(progress);
+
+    const details = textElement("section", "card client-details-card");
+    details.dataset.noticeId = noticeId;
+    details.append(textElement("h2", "client-card-heading", "Key details"));
+    const detailGrid = textElement("dl", "client-detail-grid");
+    [
+      ["Notice type", notice.notice_type],
+      ["Period", notice.period],
+      ["Amount", notice.amount || "Not specified"],
+      ["Notice date", formatDateWithWeekday(notice.notice_date)],
+      ["Reply due by", formatDateWithWeekday(notice.deadline)],
+    ].forEach(([label, value]) => {
+      const item = textElement("div", "client-detail-item");
+      item.append(textElement("dt", "client-detail-label", label), textElement("dd", "client-detail-value", value));
+      detailGrid.append(item);
+    });
+    details.append(detailGrid);
+    cards.append(details);
+
+    const about = textElement("section", "card client-copy-card");
+    about.dataset.noticeId = noticeId;
+    about.append(
+      textElement("h2", "client-card-heading", "About this notice"),
+      textElement("p", "client-readable-copy", notice.issue_summary || "Your CA has not added a notice summary yet."),
     );
-    const progressTrack = $(".progress-track", progressCopy);
-    if (progressTrack) {
-      const fill = textElement("div", "progress-fill");
-      fill.style.width = `${percent}%`;
-      progressTrack.append(fill);
-    }
-    const ring = textElement("div", "client-progress-ring");
-    ring.style.setProperty("--progress", `${percent}%`);
-    ring.append(textElement("span", "", `${percent}%`));
-    progress.append(progressCopy, ring);
-    card.append(progress);
+    cards.append(about);
 
-    if (notice.issue_summary) {
-      card.append(textElement("p", "client-issue-label", "About this notice"));
-      card.append(textElement("p", "client-issue", notice.issue_summary));
-    }
-    const explanation = textElement("section", "client-explanation");
-    if (notice.explanation_approved && notice.client_explanation) {
-      explanation.append(
-        textElement("h3", "", "A note from your CA"),
-        textElement("p", "", notice.client_explanation),
-      );
-    } else {
-      explanation.classList.add("client-explanation--pending");
-      explanation.append(
-        textElement("h3", "", "Your explanation is being prepared"),
-        textElement("p", "", "Your CA is reviewing the notice and will publish a plain-language explanation here shortly."),
-      );
-    }
-    card.append(explanation);
+    const explanation = textElement("section", "card client-copy-card");
+    explanation.dataset.noticeId = noticeId;
+    explanation.append(textElement("h2", "client-card-heading", "What this means for you"));
+    explanation.append(textElement(
+      "p",
+      "client-readable-copy",
+      notice.explanation_approved && notice.client_explanation
+        ? notice.client_explanation
+        : "Your CA is preparing a simple explanation for you.",
+    ));
+    cards.append(explanation);
 
-    const checklist = textElement("section", "client-checklist");
-    const checklistHeading = textElement("div", "client-checklist-heading");
-    checklistHeading.append(textElement("h3", "", "Documents to share"), textElement("span", "", `${items.length} items`));
+    const checklist = textElement("section", "card client-documents-card");
+    checklist.dataset.noticeId = noticeId;
+    const checklistHeading = textElement("div", "client-documents-heading");
+    checklistHeading.append(
+      textElement("h2", "client-card-heading", "Documents needed from you"),
+      textElement("span", "client-documents-count", `${items.length} ${items.length === 1 ? "item" : "items"}`),
+    );
     checklist.append(checklistHeading);
-    if (!items.length) checklist.append(textElement("p", "muted text-small", "Your CA has not requested any documents yet."));
-    items.forEach((item) => checklist.append(createClientDocument(notice, item)));
-    card.append(checklist);
-    card.dataset.noticeId = String(notice.id);
-    card.dataset.token = token;
-    return card;
+    const itemList = textElement("div", "client-document-list");
+    items.sort((left, right) => {
+      const order = { pending: 0, client_sent: 1, received: 2 };
+      return (order[left.status] ?? 0) - (order[right.status] ?? 0);
+    });
+    if (!items.length) {
+      itemList.append(textElement("p", "client-empty-documents", "Your CA has not requested any documents yet."));
+    } else {
+      items.forEach((item) => itemList.append(createClientDocument(notice, item)));
+    }
+    checklist.append(itemList);
+    cards.append(checklist);
+    return cards;
   }
 
   async function loadClientPortal() {
     const root = $("#client-portal");
     const loading = $("#client-loading");
     const errorBox = $("#client-error");
-    const retry = $("#client-retry");
     const empty = $("#client-empty");
     const list = $("#client-notices");
     if (!root || !list) return;
     loading?.classList.remove("is-hidden");
     errorBox?.classList.add("is-hidden");
-    retry?.classList.add("is-hidden");
     empty?.classList.add("is-hidden");
     list.replaceChildren();
     try {
@@ -767,14 +796,12 @@
         empty?.classList.remove("is-hidden");
         return;
       }
-      notices.forEach((notice) => list.append(createClientNotice(notice, token)));
+      notices.forEach((notice) => list.append(createClientNotice(notice)));
     } catch (error) {
       loading?.classList.add("is-hidden");
-      if (errorBox) {
-        errorBox.textContent = error.message || "Could not load your notices.";
-        errorBox.classList.remove("is-hidden");
-      }
-      retry?.classList.remove("is-hidden");
+      const errorMessage = $("#client-error-message");
+      if (errorMessage) errorMessage.textContent = error.message || "Could not load your notices.";
+      errorBox?.classList.remove("is-hidden");
     }
   }
 
@@ -783,23 +810,33 @@
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.matches("[data-client-item]")) return;
     event.preventDefault();
-    const card = form.closest("[data-notice-id]");
+    const row = form.closest(".client-document");
     const button = $('button[type="submit"]', form);
-    const error = $(".client-card-error", form.parentElement);
+    const status = $(".client-document-status-chip", row);
+    const note = form.elements.client_note.value;
+    const clientToken = $("#client-portal")?.dataset.clientToken || "";
     if (button) button.disabled = true;
-    if (error) error.remove();
+    if (row && row.dataset.itemStatus !== "client_sent") {
+      row.dataset.itemStatus = "client_sent";
+      row.classList.remove("client-document--pending");
+      row.classList.add("client-document--sent");
+    }
+    if (status) {
+      status.className = "client-document-status-chip client-document-status-chip--sent";
+      status.textContent = "✓ You marked as sent";
+    }
+    if (button) button.textContent = "Saving…";
     try {
       await requestJson(
-        `/api/public/c/${encodeURIComponent(form.closest("#client-portal")?.dataset.clientToken || $("#client-portal")?.dataset.clientToken || "")}/items/${form.dataset.clientItem}`,
+        `/api/public/c/${encodeURIComponent(clientToken)}/items/${form.dataset.clientItem}`,
         "POST",
-        { status: "client_sent", client_note: form.elements.client_note.value },
+        { status: "client_sent", client_note: note },
       );
-      showToast("Your update was sent to your CA");
+      showToast("Thanks, your CA has been told.");
       await loadClientPortal();
     } catch (requestError) {
-      const message = textElement("p", "client-card-error", requestError.message || "Could not save your update.");
-      form.append(message);
-      if (button) button.disabled = false;
+      await loadClientPortal();
+      showToast(requestError.message || "Could not save your update.", true);
     }
   });
 

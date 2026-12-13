@@ -89,13 +89,13 @@
               data-deadline="{{ notice.deadline }}"
               data-pending="{{ notice.pending_docs }}"
               data-total="{{ notice.total_docs }}"
-              data-amount="{{ notice.amount or '' }}"
+              data-amount="{{ (notice.amount or '')|inr }}"
               data-search="{{ (notice.client_name ~ ' ' ~ notice.notice_type ~ ' ' ~ notice.period)|lower }}">
             <td data-label="Client">
               <a class="client-name" href="/cases/{{ notice.notice_id }}">{{ notice.client_name }}</a>
               <span class="notice-meta">{{ notice.notice_type }} · {{ notice.period }}</span>
             </td>
-            <td class="amount-cell" data-label="Amount"><span class="amount-value" data-amount="{{ notice.amount or '' }}">{{ notice.amount or "—" }}</span></td>
+            <td class="amount-cell" data-label="Amount"><span class="amount-value" data-amount="{{ (notice.amount or '')|inr }}">{{ (notice.amount or "—")|inr }}</span></td>
             <td data-label="Deadline">
               <span class="deadline-date">{{ notice.deadline }}</span>
               <span class="days-pill{% if notice.days_left <= 5 %} is-red{% elif notice.days_left <= 15 %} is-amber{% endif %}">

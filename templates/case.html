@@ -35,9 +35,9 @@
         <div class="case-summary-grid">
           <div class="summary-item"><span class="summary-label">Notice type</span><span class="summary-value">{{ notice.notice_type }}</span></div>
           <div class="summary-item"><span class="summary-label">Tax period</span><span class="summary-value">{{ notice.period }}</span></div>
-          <div class="summary-item"><span class="summary-label">Amount</span><span class="summary-value amount-value" data-amount="{{ notice.amount or '' }}">{{ notice.amount or "Not specified" }}</span></div>
+          <div class="summary-item"><span class="summary-label">Amount</span><span class="summary-value amount-value" data-amount="{{ (notice.amount or '')|inr }}">{{ (notice.amount or "Not specified")|inr }}</span></div>
           <div class="summary-item"><span class="summary-label">Client</span><span class="summary-value">{{ notice.client_name }}</span></div>
-          <div class="summary-item summary-item--wide"><span class="summary-label">Issue summary</span><span class="summary-value">{{ notice.issue_summary }}</span></div>
+          <div class="summary-item summary-item--wide"><span class="summary-label">Issue summary</span><span class="summary-value">{{ notice.issue_summary|currency_text }}</span></div>
         </div>
       </section>
 
@@ -52,7 +52,7 @@
         </div>
         <form id="explanation-form" data-explanation-form>
           <label class="field-label" for="client-explanation">Explanation for the client</label>
-          <textarea class="textarea explanation-text" id="client-explanation" name="client_explanation" maxlength="10000" placeholder="Write a short, clear update in everyday language.">{{ notice.client_explanation }}</textarea>
+          <textarea class="textarea explanation-text" id="client-explanation" name="client_explanation" maxlength="10000" placeholder="Write a short, clear update in everyday language.">{{ notice.client_explanation|currency_text }}</textarea>
           <p class="form-message" data-form-message aria-live="polite"></p>
           <div class="form-actions">
             <button class="button button-primary" type="submit">
@@ -73,11 +73,11 @@
           {% for item in checklist_items %}
           <article class="checklist-item" data-checklist-item="{{ item.id }}">
             <div class="checklist-item-head">
-              <h3 class="checklist-item-name">{{ item.description }}</h3>
+              <h3 class="checklist-item-name">{{ item.description|currency_text }}</h3>
               <span class="item-status-pill item-status--{{ item.status|replace('_', '-') }}">{{ item.status|replace('_', ' ') }}</span>
             </div>
             {% if item.client_note %}
-            <p class="checklist-note"><strong>Client note:</strong> {{ item.client_note }}</p>
+            <p class="checklist-note"><strong>Client note:</strong> {{ item.client_note|currency_text }}</p>
             {% else %}
             <p class="checklist-note">No note from the client yet.</p>
             {% endif %}
@@ -88,7 +88,7 @@
                 <option value="client_sent"{% if item.status == 'client_sent' %} selected{% endif %}>Client says sent</option>
                 <option value="received"{% if item.status == 'received' %} selected{% endif %}>Received</option>
               </select>
-              <input type="hidden" name="client_note" value="{{ item.client_note }}">
+              <input type="hidden" name="client_note" value="{{ item.client_note|currency_text }}">
               <button class="button button-secondary button-small" type="submit">Save status</button>
             </form>
           </article>
@@ -154,11 +154,11 @@
           </div>
           <div class="field">
             <label for="case-amount">Amount</label>
-            <input id="case-amount" name="amount" maxlength="100" value="{{ notice.amount or '' }}" placeholder="₹1,48,500">
+            <input id="case-amount" name="amount" maxlength="100" value="{{ (notice.amount or '')|inr }}" placeholder="₹1,48,500">
           </div>
           <div class="field">
             <label for="case-notes">CA notes</label>
-            <textarea id="case-notes" name="ca_notes" maxlength="10000" placeholder="Internal notes for your team.">{{ notice.ca_notes }}</textarea>
+            <textarea id="case-notes" name="ca_notes" maxlength="10000" placeholder="Internal notes for your team.">{{ notice.ca_notes|currency_text }}</textarea>
           </div>
           <div class="field">
             <label for="case-status">Case status</label>

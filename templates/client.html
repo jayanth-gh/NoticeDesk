@@ -3,24 +3,24 @@
 {% block body_class %}client-body{% endblock %}
 {% block page_id %}client{% endblock %}
 {% block shell %}
-  <main class="client-wrap" id="client-portal" data-client-token="{{ client_token }}">
+  <main class="client-page" id="client-portal" data-client-token="{{ client_token }}">
     <header class="client-header">
-      <span class="brand-mark" aria-hidden="true">N</span>
-      <div>
-        <span class="client-firm">{{ ca_firm_name|default("Your Chartered Accountant") }}</span>
-        <span class="client-name">{{ client.name }}</span>
-      </div>
+      <h1>Hello, {{ client.name }}</h1>
+      <p>Shared by your CA</p>
     </header>
-    <section class="client-welcome">
-      <p class="eyebrow">Private document portal</p>
-      <h1>We’ll help you stay on track</h1>
-      <p>Review your notice and let your CA know when you’ve sent a requested document.</p>
-    </section>
-    <div class="loading-message" id="client-loading" role="status">Loading your notice details…</div>
-    <div class="error-message is-hidden" id="client-error" role="alert"></div>
-    <button class="button button-secondary is-hidden client-retry" id="client-retry" type="button">Try again</button>
-    <div class="empty-message is-hidden" id="client-empty">There are no notices linked to this private portal yet. Your CA will share an update here.</div>
+
+    <div class="client-state card" id="client-loading" role="status">Loading your notice details…</div>
+    <div class="client-state card is-hidden" id="client-error" role="alert">
+      <p id="client-error-message"></p>
+      <button class="button button-secondary client-retry" id="client-retry" type="button">Try again</button>
+    </div>
+    <div class="client-state card is-hidden" id="client-empty">
+      There are no notices linked to this private portal yet. Your CA will share an update here.
+    </div>
     <div id="client-notices" aria-live="polite"></div>
-    <footer class="client-footer">Shared securely by your CA</footer>
+
+    <footer class="client-footer">
+      Shared securely by your CA. Send your documents to your CA the way you normally do.
+    </footer>
   </main>
 {% endblock %}
